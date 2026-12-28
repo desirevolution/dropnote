@@ -4,7 +4,7 @@
  * (write to a temp file, rename over the target).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SlugTakenError } from "./slug.ts";
 import type { EncryptionParameters } from "./pad-access.ts";
@@ -18,6 +18,7 @@ import { SPACE_ID_PATTERN } from "./space-identity.ts";
 export const BLOB_ID_PATTERN = /^[0-9a-f]{32}$/;
 
 export interface BlobRecord {
+  pending?: true;
   /** Size of the stored blob in bytes. */
   size: number;
   createdAt: string;
@@ -114,6 +115,7 @@ const INDEX_VERSION = 1;
 
 export class PadStore {
   readonly dataDir: string;
+  #bytes = 0;
   readonly #indexFile: string;
   #index: PadIndex;
   readonly #deleting = new Map<string, Promise<boolean>>();
@@ -135,12 +137,18 @@ export class PadStore {
     const indexFile = path.join(dataDir, "index.json");
     let index = readIndex(indexFile);
     if (index === null) {
+      const root = path.join(dataDir, "pads");
+      if (existsSync(root) && readdirSync(root).some(name => name.startsWith(".delete-"))) {
+        throw new Error("Cannot recover staged deletions without index.json");
+      }
       index = { version: INDEX_VERSION, pads: {}, ...(multiuser ? { multiuser } : {}) };
     } else if ((index.multiuser ?? false) !== multiuser) {
       throw new Error("DATA_DIR belongs to a different MULTIUSER mode. Use a separate data directory.");
     }
     const store = new PadStore(dataDir, indexFile, index);
     store.#normalize();
+    store.#recover();
+    for (const pad of Object.values(index.pads)) store.#bytes += blobBytes(pad);
     store.ensureDefaultPad();
     return store;
   }
@@ -187,14 +195,7 @@ export class PadStore {
   }
 
   setGuestLink(pad: PadRecord, guestLink?: GuestLink): void {
-    const previous = pad.guestLink;
-    pad.guestLink = guestLink;
-    try {
-      this.#save();
-    } catch (error) {
-      pad.guestLink = previous;
-      throw error;
-    }
+    this.#commit(pad, { guestLink });
   }
 
   ownedPads(username: string | null): PadRecord[] {
@@ -206,12 +207,7 @@ export class PadStore {
   rememberUser(username: string): void {
     const previous = this.#index.knownUsers ?? [];
     if (previous.includes(username)) return;
-    this.#index.knownUsers = [...previous, username];
-    try { this.#save(); }
-    catch (error) {
-      this.#index.knownUsers = previous;
-      throw error;
-    }
+    this.#commit(this.#index, { knownUsers: [...previous, username] });
   }
 
   eligibleUsers(pad: PadRecord): string[] {
@@ -229,12 +225,7 @@ export class PadStore {
     const previous = pad.seenRevisions;
     if ((this.seenRevision(pad, username) ?? -1) >= revision) return false;
     const key = ":" + (username ?? "");
-    pad.seenRevisions = { ...previous, [key]: revision };
-    try { this.#save(); }
-    catch (error) {
-      pad.seenRevisions = previous;
-      throw error;
-    }
+    this.#commit(pad, { seenRevisions: { ...previous, [key]: revision } });
     return true;
   }
 
@@ -249,40 +240,24 @@ export class PadStore {
   markPadGrantSeen(pad: PadRecord, username: string, unreadId: unknown): void {
     const grant = pad.grants?.find((entry) => entry.username === username);
     if (!grant?.unreadId || grant.unreadId !== unreadId) return;
-    const previous = grant.unreadId;
-    delete grant.unreadId;
-    try {
-      this.#save();
-    } catch (error) {
-      grant.unreadId = previous;
-      throw error;
-    }
+    this.#commit(grant, { unreadId: undefined });
   }
 
   setPadGrant(pad: PadRecord, username: string, role: GrantRole | null): boolean {
     const previous = pad.grants;
     const current = previous?.find((grant) => grant.username === username);
     if ((current?.role ?? null) === role) return false;
-    pad.grants = (previous ?? []).filter((grant) => grant.username !== username);
-    const previousRequests = pad.accessRequests;
-    if (role) {
-      pad.grants.push({ username, role, unreadId: current ? current.unreadId : randomUUID() });
-      pad.accessRequests = previousRequests?.filter((request) => request.username !== username);
-    }
-    try {
-      this.#save();
-    } catch (error) {
-      pad.grants = previous;
-      pad.accessRequests = previousRequests;
-      throw error;
-    }
+    const grants = (previous ?? []).filter(grant => grant.username !== username);
+    if (role) grants.push({ username, role, unreadId: current ? current.unreadId : randomUUID() });
+    const accessRequests = role ? pad.accessRequests?.filter(request => request.username !== username) : pad.accessRequests;
+    this.#commit(pad, { grants, accessRequests });
     return true;
   }
 
   requestPadAccess(pad: PadRecord, username: string): boolean {
     const requests = pad.accessRequests ?? [];
     if (requests.some((request) => request.username === username)) return false;
-    this.#saveAccessRequests(pad, [...requests, { id: randomUUID(), username }]);
+    this.#commit(pad, { accessRequests: [...requests, { id: randomUUID(), username }] });
     return true;
   }
 
@@ -291,47 +266,71 @@ export class PadStore {
     const request = requests.find((item) => item.id === id);
     if (!request) return undefined;
     if (role) this.setPadGrant(pad, request.username, role);
-    else this.#saveAccessRequests(pad, requests.filter((item) => item.id !== id));
+    else this.#commit(pad, { accessRequests: requests.filter(item => item.id !== id) });
     return request;
-  }
-
-  #saveAccessRequests(pad: PadRecord, requests: PadAccessRequest[]): void {
-    const previous = pad.accessRequests;
-    pad.accessRequests = requests;
-    try {
-      this.#save();
-    } catch (error) {
-      pad.accessRequests = previous;
-      throw error;
-    }
   }
 
   /** Total bytes of Attachment blobs stored across every Pad. */
   usageBytes(): number {
-    let total = 0;
+    return this.#bytes;
+  }
+
+  // A staged deletion is committed exactly when the index no longer owns it.
+  #recover(): void {
+    const root = path.join(this.dataDir, "pads");
+    if (!existsSync(root)) return;
+    for (const name of readdirSync(root)) {
+      if (!name.startsWith(".delete-")) continue;
+      const id = name.slice(8);
+      if (!SPACE_ID_PATTERN.test(id)) continue;
+      const pad = Object.values(this.#index.pads).find(item => item.spaceId === id);
+      const staged = path.join(root, name);
+      if (pad) renameSync(staged, this.padDir(pad.slug));
+      else purge(staged);
+    }
     for (const pad of Object.values(this.#index.pads)) {
-      for (const blob of Object.values(pad.blobs ?? {})) {
-        total += blob.size;
+      const dir = this.attachmentDir(pad.slug);
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) {
+        const file = path.join(dir, name);
+        if (/^[a-f0-9]{32}\.[a-f0-9]{16}\.part$/.test(name)) purge(file);
+        if (!name.endsWith(".deleting")) continue;
+        const id = name.slice(0, -9);
+        if (!BLOB_ID_PATTERN.test(id)) continue;
+        if (pad.blobs?.[id]) renameSync(file, this.blobPath(pad.slug, id));
+        else purge(file);
       }
     }
-    return total;
+  }
+
+  deleteBlob(slug: string, id: string): void {
+    const file = this.blobPath(slug, id);
+    const staged = file + ".deleting";
+    const moved = stage(file, staged);
+    try { this.forgetBlob(slug, id, true); }
+    catch (error) {
+      if (moved) renameSync(staged, file);
+      throw error;
+    }
+    if (moved) purge(staged);
   }
 
   /** Records a stored blob in the index (its size counts toward the global limit). */
-  recordBlob(slug: string, blobId: string, size: number): void {
+  recordBlob(slug: string, blobId: string, size: number, pending = false): void {
     const pad = this.#index.pads[slug];
     if (!pad) throw new Error(`Cannot record a blob for unknown Pad "${slug}"`);
     if (pad.retiredBlobIds?.[blobId]) throw new Error("Cannot reuse a deleted Attachment ID");
-    pad.blobs = pad.blobs ?? {};
-    const previous = pad.blobs[blobId];
-    pad.blobs[blobId] = { size, createdAt: new Date().toISOString() };
-    try {
-      this.#save();
-    } catch (error) {
-      if (previous) pad.blobs[blobId] = previous;
-      else delete pad.blobs[blobId];
-      throw error;
-    }
+    const previous = pad.blobs?.[blobId];
+    const blob: BlobRecord = { size, createdAt: new Date().toISOString(), ...(pending ? { pending: true } : {}) };
+    if (pad.blobs) this.#commit(pad.blobs, { [blobId]: blob });
+    else this.#commit(pad, { blobs: { [blobId]: blob } });
+    this.#bytes += size - (previous?.size ?? 0);
+  }
+
+  confirmUpload(pad: PadRecord, id: string): void {
+    const blob = pad.blobs?.[id];
+    if (!blob?.pending) return;
+    this.#commit(blob, { pending: undefined });
   }
 
   /** Forgets a blob in the index; the caller removes the file itself.
@@ -341,15 +340,11 @@ export class PadStore {
     const pad = this.#index.pads[slug];
     const previous = pad?.blobs?.[blobId];
     if (!pad?.blobs || !previous) return;
-    const previousRetired = pad.retiredBlobIds;
-    delete pad.blobs[blobId];
-    if (retire) pad.retiredBlobIds = { ...previousRetired, [blobId]: true };
-    try { this.#save(); }
-    catch (error) {
-      pad.blobs[blobId] = previous;
-      pad.retiredBlobIds = previousRetired;
-      throw error;
-    }
+    const blobs = { ...pad.blobs };
+    delete blobs[blobId];
+    const retiredBlobIds = retire ? { ...pad.retiredBlobIds, [blobId]: true as const } : pad.retiredBlobIds;
+    this.#commit(pad, { blobs, retiredBlobIds });
+    this.#bytes -= previous.size;
   }
 
   /** The directory holding a Pad's Attachment blobs. */
@@ -394,13 +389,7 @@ export class PadStore {
       createdAt: new Date().toISOString(),
       expiresAt: null,
     };
-    this.#index.pads[slug] = pad;
-    try {
-      this.#save();
-    } catch (error) {
-      delete this.#index.pads[slug];
-      throw error;
-    }
+    this.#commit(this.#index.pads, { [slug]: pad });
     return pad;
   }
 
@@ -427,35 +416,20 @@ export class PadStore {
     if (options.pin) {
       record.pin = options.pin;
     }
-    this.#index.pads[slug] = record;
-    try {
-      this.#save();
-    } catch (error) {
-      delete this.#index.pads[slug];
-      throw error;
-    }
+    this.#commit(this.#index.pads, { [slug]: record });
     return structuredClone(record);
   }
 
   renamePad(pad: PadRecord, displayName: string | null): void {
-    const previous = pad.displayName;
-    if (displayName === null) delete pad.displayName;
-    else pad.displayName = displayName;
-    try {
-      this.#save();
-    } catch (error) {
-      if (previous === undefined) delete pad.displayName;
-      else pad.displayName = previous;
-      throw error;
-    }
+    this.#commit(pad, { displayName: displayName ?? undefined });
   }
 
   /** Sets a new expiry for a still-live Pad (management: TTL extension). */
   extendPad(slug: string, ttlSeconds: number | null): PadRecord | undefined {
     const pad = this.#index.pads[slug];
     if (!pad) return undefined;
-    pad.expiresAt = ttlSeconds === null ? null : new Date(Date.now() + ttlSeconds * 1_000).toISOString();
-    this.#save();
+    const expiresAt = ttlSeconds === null ? null : new Date(Date.now() + ttlSeconds * 1_000).toISOString();
+    this.#commit(pad, { expiresAt });
     return structuredClone(pad);
   }
 
@@ -473,19 +447,43 @@ export class PadStore {
     if (!this.getPad(slug)) return Promise.resolve(false);
     const removal = Promise.resolve().then(async () => {
       await onDelete?.(slug);
-      rmSync(this.padDir(slug), { recursive: true, force: true });
       const pad = this.#index.pads[slug]!;
-      delete this.#index.pads[slug];
+      const dir = this.padDir(slug);
+      const staged = this.padDir(".delete-" + pad.spaceId);
+      const moved = stage(dir, staged);
       try {
-        this.#save();
+        this.#commit(this.#index.pads, { [slug]: undefined });
       } catch (error) {
-        this.#index.pads[slug] = pad;
+        if (moved) renameSync(staged, dir);
         throw error;
       }
+      this.#bytes -= blobBytes(pad);
+      if (moved) purge(staged);
       return true;
     }).finally(() => this.#deleting.delete(slug));
     this.#deleting.set(slug, removal);
     return removal;
+  }
+
+  /** Replace fields in place so active requests retain the same Pad identity.
+   * Undefined removes a field. Nested changes must supply a new value. */
+  #commit<T extends object>(target: T, changes: Partial<T>): void {
+    const keys = Object.keys(changes) as (keyof T)[];
+    const before = keys.map(key => ({ key, present: Object.hasOwn(target, key), value: target[key] }));
+    for (const key of keys) {
+      const value = changes[key];
+      if (value === undefined) delete target[key];
+      else target[key] = value;
+    }
+    try {
+      this.#save();
+    } catch (error) {
+      for (const { key, present, value } of before) {
+        if (present) target[key] = value;
+        else delete target[key];
+      }
+      throw error;
+    }
   }
 
   /** Atomic rewrite: write a temp file, then rename it over the index. */
@@ -525,3 +523,16 @@ function readIndex(indexFile: string): PadIndex | null {
   return index;
 }
 
+function blobBytes(pad: PadRecord): number {
+  return Object.values(pad.blobs ?? {}).reduce((sum, blob) => sum + blob.size, 0);
+}
+
+function stage(file: string, target: string): boolean {
+  try { renameSync(file, target); return true; }
+  catch (error) { if (isNotFound(error)) return false; throw error; }
+}
+
+function purge(staged: string): void {
+  try { rmSync(staged, { recursive: true, force: true }); }
+  catch (error) { console.error("Cleanup deferred until restart", staged, error); }
+}

@@ -2,6 +2,7 @@ import type { Key } from "./crypto.js";
 
 /** Plaintext bytes per Attachment chunk; each frame adds 29 bytes and a 4-byte length prefix. */
 export const CHUNK_BYTES: number;
+export function plaintextSize(bytes: number): number;
 
 /** The picked file: Blob-shaped — a size plus lazily-sliced parts. */
 export interface SealableSource {

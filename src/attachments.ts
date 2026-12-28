@@ -11,7 +11,7 @@
  * otherwise (chunked transfer encoding), so a lying or missing length
  * cannot smuggle an oversized blob past the limits.
  */
-import { createReadStream, createWriteStream, mkdirSync, unlink, renameSync, openSync, unlinkSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, unlink, renameSync, openSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { BLOB_ID_PATTERN, type PadRecord, type PadStore } from "./store.ts";
@@ -20,7 +20,6 @@ import type { PinAuthority } from "./pin.ts";
 import { hasPadProof, writeFailure } from "./pad-access.ts";
 import { headerText, type scriptIngest } from "./script-ingest.ts";
 import { getPadOrAnswer404, requestUsername, type NoPadAnswer } from "./pad-request.ts";
-import { isNotFound } from "./errors.ts";
 
 /** The Attachment endpoints' answer for a Slug or blob that does not exist. */
 const noSuchAttachment: NoPadAnswer = (res) => {
@@ -52,6 +51,7 @@ export class AttachmentLimitViolation extends Error {
 
 export function attachmentsRouter({ store, config, pins, onAttachmentChanged, scripts }: AttachmentDeps): Router {
   const router = Router();
+  let reserved = 0;
   const activeUploads = new Set<string>();
 
   // Upload: a streamed body of raw bytes becomes one blob of the Pad.
@@ -136,6 +136,13 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
     mkdirSync(store.attachmentDir(slug), { recursive: true });
     const blobStream = createWriteStream(partialPath, { flags: "wx" });
 
+    let reservation = declaredSize ?? 0;
+    reserved += reservation;
+    function release() {
+      reserved -= reservation;
+      reservation = 0;
+    }
+    blobStream.once("close", release);
     activeUploads.add(uploadKey);
     blobStream.once("close", () => activeUploads.delete(uploadKey));
     let received = 0;
@@ -143,7 +150,11 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
 
     req.on("data", (chunk: Buffer) => {
       received += chunk.length;
-      const tooBig = limitViolated(received);
+      const tooBig = limitViolated(received, reservation);
+      if (!tooBig && received > reservation) {
+        reserved += received - reservation;
+        reservation = received;
+      }
       if (tooBig) {
         // Stop reading: an oversized stream must not keep flowing.
         req.pause();
@@ -180,6 +191,7 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
     function finalize(): void {
       if (finished) return;
       finished = true;
+      release();
       const tooBig = limitViolated(received);
       if (tooBig) {
         discard();
@@ -209,7 +221,7 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
       try {
         // Promote and book the bytes together before another upload can finish.
         renameSync(partialPath, store.blobPath(slug, blobId));
-        store.recordBlob(slug, blobId, received);
+        store.recordBlob(slug, blobId, received, !scriptName && req.get("x-upload-confirm") === "sync");
         if (scriptName !== undefined) {
           const contentType = req.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
           try {
@@ -231,7 +243,7 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
         }
       } catch (error) {
         discard();
-        unlink(store.blobPath(slug, blobId), () => {});
+        if (!pad.blobs?.[blobId]) unlink(store.blobPath(slug, blobId), () => {});
         fail(error);
       }
     }
@@ -306,9 +318,7 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
     // Keep deletion, identity retirement and notification in one event-loop
     // turn; a delayed unlink must never act on a recreated Space or blob.
     try {
-      try { unlinkSync(store.blobPath(slug, blobId)); }
-      catch (error) { if (!isNotFound(error)) throw error; }
-      store.forgetBlob(slug, blobId, true);
+      store.deleteBlob(slug, blobId);
       onAttachmentChanged?.(slug);
       res.status(204).end();
     } catch (error) {
@@ -317,9 +327,9 @@ export function attachmentsRouter({ store, config, pins, onAttachmentChanged, sc
     }
   }
 
-  function limitViolated(size: number): AttachmentLimitViolation | null {
+  function limitViolated(size: number, own = 0): AttachmentLimitViolation | null {
     if (size > config.maxFileSizeBytes) return new AttachmentLimitViolation("file", config);
-    if (store.usageBytes() + size > config.maxInstanceSizeBytes) {
+    if (store.usageBytes() + reserved - own + size > config.maxInstanceSizeBytes) {
       return new AttachmentLimitViolation("global", config);
     }
     return null;

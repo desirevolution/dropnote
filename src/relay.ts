@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Server as HttpServer, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket } from "ws";
-import { openUpdateLog, readBoundedUpdates, type UpdateLog } from "./update-log.ts";
+import { readRevision, type PadRevision, openUpdateLog, readBoundedUpdates, type UpdateLog } from "./update-log.ts";
 import type { GrantRole, PadRecord, PadStore } from "./store.ts";
 import { canEdit, hasPadProof, padRole } from "./pad-access.ts";
 import type { PinAuthority } from "./pin.ts";
@@ -21,6 +21,7 @@ export class SyncRelay {
   readonly #wss: WebSocketServer;
   readonly #store: PadStore;
   readonly #pins: PinAuthority;
+  readonly #summaries = new Map<string, PadRevision>();
   readonly #logs = new Map<string, UpdateLog>();
   readonly #rooms = new Map<string, Set<WebSocket>>();
   readonly #presence = new Map<WebSocket, string>();
@@ -44,6 +45,18 @@ export class SyncRelay {
       client.on("pong", () => heard.add(client));
     });
     this.#heartbeat = setInterval(() => {
+      for (const [slug, log] of this.#logs) {
+        if (this.#rooms.get(slug)?.size) continue;
+        const summary = log.current();
+        this.#summaries.set(slug, summary);
+        this.#logs.delete(slug);
+        this.#rooms.delete(slug);
+        if (this.#store.getLivePad(slug)?.kind === "plain") {
+          // A reopen, deletion or shutdown invalidates this exact summary.
+          void log.compactPlain(() => this.#summaries.get(slug) === summary)
+            .catch(error => console.error("Keeping original sync log", slug, error));
+        }
+      }
       for (const client of this.#wss.clients) {
         if (heard.delete(client)) client.ping();
         else client.terminate();
@@ -121,7 +134,12 @@ export class SyncRelay {
   }
 
   revision(pad: PadRecord) {
-    return this.#logFor(pad.slug).current();
+    const slug = pad.slug;
+    const cached = this.#logs.get(slug)?.current() ?? this.#summaries.get(slug);
+    if (cached) return cached;
+    const summary = readRevision(this.#store.padDir(slug));
+    this.#summaries.set(slug, summary);
+    return summary;
   }
 
   updatePlainPad(pad: PadRecord, apply: (doc: Y.Doc) => void): void {
@@ -180,6 +198,7 @@ export class SyncRelay {
   /** Stops accepting connections, disconnects clients and flushes the logs. */
   async close(): Promise<void> {
     clearInterval(this.#heartbeat);
+    this.#summaries.clear();
     for (const client of this.#wss.clients) {
       client.terminate();
     }
@@ -189,6 +208,7 @@ export class SyncRelay {
 
   /** Disconnects clients and drops the log before the Pad's files are removed. */
   forget(slug: string): void {
+    this.#summaries.delete(slug);
     const room = this.#rooms.get(slug);
     if (room) {
       for (const client of room) client.close(4004, "Pad unavailable");
@@ -237,7 +257,14 @@ export class SyncRelay {
         return;
       }
       if (!isBinary) {
-        if (!(data instanceof Buffer) || data.length > 2_048 || Date.now() - lastPresence < 25) return;
+        if (!(data instanceof Buffer) || data.length > 2_048) return;
+        const confirmation = /^uploaded:([a-f0-9]{32})$/.exec(data.toString());
+        if (confirmation) {
+          try { this.#store.confirmUpload(pad, confirmation[1]!); }
+          catch (error) { console.error("Upload confirmation deferred", error); }
+          return;
+        }
+        if (Date.now() - lastPresence < 25) return;
         let message;
         try {
           message = JSON.parse(data.toString());
@@ -278,7 +305,11 @@ export class SyncRelay {
     for (const update of log.updates()) client.send(update);
     const revision = log.current().revision;
     this.#deliveredRevisions.set(client, revision);
-    sendControl(client, { type: "replay-done", revision, writable: canEdit(pad, username) && (!pad.pin || this.#pins.checkToken(slug, token, username)) });
+    const writable = canEdit(pad, username) && (!pad.pin || this.#pins.checkToken(slug, token, username));
+    const uploads = writable ? Object.entries(pad.blobs ?? {})
+      .filter(([, blob]) => blob.pending)
+      .map(([blobId, { size, createdAt }]) => ({ blobId, size, createdAt })) : [];
+    sendControl(client, { type: "replay-done", revision, writable, uploads });
     for (const other of room) {
       const presence = this.#presence.get(other);
       if (presence && other.readyState === WebSocket.OPEN) client.send(presence);
@@ -299,6 +330,7 @@ export class SyncRelay {
   #logFor(slug: string): UpdateLog {
     let log = this.#logs.get(slug);
     if (!log) {
+      this.#summaries.delete(slug);
       log = openUpdateLog(this.#store.padDir(slug));
       this.#logs.set(slug, log);
     }

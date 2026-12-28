@@ -1,8 +1,7 @@
-import { referenceDeleteMessage } from "./reference-deletion.js";
-import { formatReference } from "../src/internal-references.ts";
-import { copyText } from "./pad-actions.js";
-import { createTransferSink, KEEP_SAVED_MS, sweepStaleTemps } from "./transfer-sink.js";
-import { language, t } from "./i18n.js";
+import { createFileTransfer } from "./file-transfer.js";
+import { createFileRows, reconcileRows, previewTypes, button, formatBytes } from "./file-list.js";
+import { KEEP_SAVED_MS, sweepStaleTemps } from "./transfer-sink.js";
+import { t } from "./i18n.js";
 /**
  * The Pad's flat attachment list (no folders, per the glossary): uploads with
  * progress, live list rendering from the shared Yjs document, downloads of
@@ -24,7 +23,7 @@ import { language, t } from "./i18n.js";
 
 import { createReferenceFiles, ReferenceAccessError } from "./reference-files.js";
 import { DecryptionError } from "./crypto.js";
-import { decryptAttachment, encryptAttachment } from "./encrypted-attachments.js";
+import { plaintextSize } from "./encrypted-attachments.js";
 
 /** Must match test/helpers/sync-client.ts — the shared list's Yjs type name. */
 const ATTACHMENTS_TYPE = "attachments";
@@ -40,7 +39,6 @@ const pasteImage = $("paste-image");
 const pasteStatus = $("image-paste-status");
 const pasteFallback = $("image-paste-fallback");
 const pasteTarget = $("image-paste-target");
-const previewTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/x-icon"]);
 const imageExtensions = new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/gif", "gif"], ["image/webp", "webp"], ["image/avif", "avif"], ["image/bmp", "bmp"], ["image/svg+xml", "svg"]]);
 
 export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCount, onUploaded }) {
@@ -49,6 +47,7 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
   const activeTransfers = new AbortController();
   const { signal } = activeTransfers;
   let canEdit = false;
+  let recoverable = [];
   let dragDepth = 0;
   let preview;
   let highlightedFile;
@@ -60,6 +59,12 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
   const imageCopyStatus = $("image-copy-status");
   const canCopyImage = typeof navigator.clipboard?.write === "function" && typeof ClipboardItem === "function";
 
+  const writable = () => canEdit && !signal.aborted;
+  const transfer = createFileTransfer({ slug, spaceId, key, signal, writeHeaders, canEdit: writable });
+  const rowFor = createFileRows({
+    slug, spaceId, encrypted: !!key, download, removeAttachment, showError,
+    canEdit: writable, noteText: () => ydoc.getText("note").toString(),
+  });
   attachments.observe(render);
   render();
   void sweepStaleTemps();
@@ -233,112 +238,46 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
     dropZone.hidden = !canEdit || entries.length > 0;
     $("files-empty").hidden = canEdit || entries.length !== 0;
     entries.reverse().sort((left, right) => String(right.addedAt ?? "").localeCompare(String(left.addedAt ?? "")));
-    list.replaceChildren(...entries.map(rowFor));
-    onCount(entries.length);
-  }
-
-  function rowFor(entry) {
-    const row = document.createElement("li");
-    row.dataset.blobId = entry.blobId;
-    if (entry.blobId === highlightedFile) row.classList.add("reference-file-highlight");
-    const info = document.createElement("div");
-    info.className = "file-info";
-
-    if (previewTypes.has(entry.contentType)) {
-      const open = button("View", () => download(entry, true));
-      open.className = "file-action thumbnail-button";
-      open.setAttribute("aria-label", t("View {name}", { name: entry.name }));
-      if (typeof entry.thumbnail === "string" && entry.thumbnail.length <= 48_000 &&
-          /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(entry.thumbnail)) {
-        const image = document.createElement("img");
-        image.alt = "";
-        image.loading = "lazy";
-        image.src = entry.thumbnail;
-        open.replaceChildren(image);
+    const rows = entries.map(entry => rowFor(entry, highlightedFile));
+    if (canEdit && recoverable.length) {
+      const known = new Set(entries.map(entry => entry.blobId));
+      recoverable = recoverable.filter(upload => !known.has(upload.blobId));
+      for (const upload of recoverable) {
+        const { blobId, size, createdAt } = upload;
+        const row = document.createElement("li");
+        row.className = "interrupted-upload";
+        row.textContent = t("Interrupted upload") + " · " + formatBytes(size) + " · " + blobId.slice(0, 8);
+        row.append(button("Recover file", () => {
+          if (!canEdit || signal.aborted || attachments.toArray().some(entry => entry?.blobId === blobId)) return;
+          ydoc.transact(() => attachments.push([{
+            blobId, name: "recovered-" + blobId.slice(0, 8) + ".bin",
+            size: key ? plaintextSize(size) : size, addedAt: createdAt, contentType: "application/octet-stream",
+          }]), { upload: blobId });
+        }));
+        rows.push(row);
       }
-      info.classList.add("with-thumbnail");
-      info.append(open);
     }
-    const name = document.createElement("span");
-    name.className = "attachment-name";
-    name.textContent = entry.name;
-    const size = document.createElement("span");
-    size.className = "attachment-size";
-    const date = new Date(entry.addedAt);
-    size.textContent = Number.isFinite(+date)
-      ? `${formatBytes(entry.size)} · ${date.toLocaleString(language(), { dateStyle: "short", timeStyle: "medium" })}`
-      : formatBytes(entry.size);
-    const description = document.createElement("div");
-    description.className = "file-description";
-    description.append(name, size);
-    info.append(description);
-
-    const action = key ? button("Download", () => download(entry, false)) : document.createElement("a");
-    if (!key) {
-      action.href = attachmentUrl(slug, entry.blobId, entry.name, spaceId);
-      action.download = entry.name;
-      action.textContent = t("Download");
-    }
-    action.className = "file-action file-download";
-    action.setAttribute("aria-label", t("Download {name}", { name: entry.name }));
-    const actions = document.createElement("div");
-    actions.className = "file-actions";
-    const reference = button("Copy reference", () => {
-      try {
-        void copyText(formatReference({ kind: "file", spaceId, blobId: entry.blobId, label: entry.name, alias: false }), $("copy-status"), t("Reference copied."));
-      } catch { showError(t("The reference name is invalid or too long.")); }
-    });
-    reference.className = "file-action quiet";
-    actions.append(action, reference);
-    row.append(info, actions);
-    if (canEdit) {
-      const remove = button("Remove", async () => {
-        if (!canEdit || !window.confirm(referenceDeleteMessage(t("Remove “{name}” from this pad?", { name: entry.name }),
-          ydoc.getText("note").toString(), spaceId, new Set([entry.blobId])))) return;
-        remove.disabled = true;
-        try {
-          showError(null);
-          await removeAttachment(entry);
-        } catch (error) {
-          showError(error.message);
-        } finally {
-          remove.disabled = false;
-        }
-      });
-      remove.className = "file-action quiet file-remove";
-      remove.setAttribute("aria-label", t("Remove {name}", { name: entry.name }));
-      actions.append(remove);
-    }
-    return row;
+    reconcileRows(list, rows);
+    onCount(entries.length);
   }
 
   async function uploadFile(file, id) {
     const row = progressRowFor(file, key ? "Encrypting" : "Uploading");
     uploadArea.append(row);
-    let sink;
     try {
       const thumbnail = await makeThumbnail(file);
-      let body = file;
-      if (key) {
-        sink = await createTransferSink(file.size);
-        body = await sinkThrough(encryptAttachment(key, file, (bytes) => setProgress(row, bytes / file.size)), sink, signal);
-        setTransferPhase(row, "Uploading");
-      }
-      if (signal.aborted) return;
-      if (!canEdit) throw new Error(t("Wait until editing is available, then retry."));
-      const request = await postAttachment(body, id, (fraction) => setProgress(row, fraction));
-      if (request.status !== 201) throw new Error(errorMessageOf(request));
-      const { blobId } = JSON.parse(request.responseText);
+      const blobId = await transfer.upload(file, id, fraction => setProgress(row, fraction),
+        () => setTransferPhase(row, "Uploading"));
       if (signal.aborted) return;
       if (!attachments.toArray().some((entry) => entry.blobId === blobId)) {
-        attachments.push([{
+        ydoc.transact(() => attachments.push([{
           blobId,
           name: file.name,
           size: file.size,
           contentType: file.type || "application/octet-stream",
           addedAt: new Date().toISOString(),
           ...(thumbnail ? { thumbnail } : {}),
-        }]);
+        }]), { upload: blobId });
       }
       row.remove();
       onUploaded();
@@ -357,8 +296,6 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
       retry.className = "retry-upload";
       retry.disabled = !canEdit;
       row.replaceChildren(row.firstElementChild, retry, button("Dismiss", () => row.remove()));
-    } finally {
-      await sink?.dispose();
     }
   }
 
@@ -378,59 +315,18 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
       setProgress(row, fraction);
       onProgress?.(bytes, entry.size);
     };
-    let sink;
+    let dispose;
     let retained = false;
     try {
+      const result = await transfer.receive(entry, foreign, transferSignal, progress);
+      dispose = result.dispose;
       transferSignal.throwIfAborted();
-      const headers = foreign ? (foreign.proof ? { "x-pad-proof": foreign.proof } : {}) : transferKey ? writeHeaders() : undefined;
-      const response = await fetch(attachmentUrl(foreign?.slug ?? slug, entry.blobId, null, foreign?.spaceId ?? spaceId), {
-        signal: transferSignal, headers, ...(foreign ? { cache: "no-store", redirect: "error" } : {}),
-      });
-      if (!response.ok) {
-        const message = await serverErrorOf(response);
-        if (foreign) throw new ReferenceAccessError(response.status === 404 ? "unavailable" : response.status === 403 ? "denied" : "request-failed", message);
-        throw new Error(message);
-      }
-      let body;
-      if (transferKey || foreign) {
-        sink = await createTransferSink(entry.size);
-        if (transferKey) {
-          let bytes = 0;
-          for await (const chunk of decryptAttachment(transferKey, response.body)) {
-            transferSignal.throwIfAborted();
-            if (!chunk.ok) throw chunk.error;
-            await sink.write(chunk.bytes);
-            bytes += chunk.bytes.length;
-            if (foreign && bytes > entry.size) throw new Error(t("The file size does not match the reference metadata."));
-            progress(bytes);
-          }
-        } else {
-          const reader = response.body.getReader();
-          try {
-            let bytes = 0;
-            for (;;) {
-              transferSignal.throwIfAborted();
-              const { done, value } = await reader.read();
-              if (done) break;
-              await sink.write(value);
-              bytes += value.length;
-              if (bytes > entry.size) throw new Error(t("The file size does not match the reference metadata."));
-              progress(bytes);
-            }
-          } finally { await reader.cancel().catch(() => {}); }
-        }
-        body = await sink.close();
-      } else {
-        body = await response.blob();
-      }
-      transferSignal.throwIfAborted();
-      if (foreign && body.size !== entry.size) throw new Error(t("The file size does not match the reference metadata."));
-      progress(body.size);
+      const body = result.body;
       const blob = view ? body.slice(0, body.size, entry.contentType) : body;
       const url = URL.createObjectURL(blob);
       if (view) {
         closePreview();
-        preview = { url, blob, foreign: Boolean(foreign && foreign.spaceId !== spaceId), dispose: () => sink?.dispose() };
+        preview = { url, blob, foreign: Boolean(foreign && foreign.spaceId !== spaceId), dispose };
         copyImage.disabled = !canCopyImage;
         imageCopyStatus.textContent = canCopyImage ? "" : t("Image copying is unavailable here. Download it from the file list.");
         $("image-title").textContent = entry.name;
@@ -447,7 +343,7 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
         finally {
           setTimeout(() => {
             URL.revokeObjectURL(url);
-            void sink?.dispose();
+            void dispose?.();
           }, KEEP_SAVED_MS);
           retained = true;
         }
@@ -458,37 +354,14 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
     } finally {
       row.remove();
       if (view) openingImage = false;
-      if (!retained) await sink?.dispose();
+      if (!retained) await dispose?.();
     }
   }
 
   async function removeAttachment(entry) {
-    const response = await fetch(attachmentUrl(slug, entry.blobId), {
-      method: "DELETE", headers: writeHeaders(), signal,
-    });
-    if (response.status !== 204 && response.status !== 404) throw new Error(await serverErrorOf(response));
+    await transfer.remove(entry);
     const index = attachments.toArray().findIndex((candidate) => candidate.blobId === entry.blobId);
     if (index >= 0) attachments.delete(index, 1);
-  }
-
-  function postAttachment(body, id, onFraction) {
-    return new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest();
-      request.open("POST", `/api/pads/${encodeURIComponent(slug)}/attachments`);
-      request.setRequestHeader("content-type", "application/octet-stream");
-      request.setRequestHeader("x-upload-id", id);
-      for (const [name, value] of Object.entries(writeHeaders())) request.setRequestHeader(name, value);
-      const abort = () => request.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      request.addEventListener("loadend", () => signal.removeEventListener("abort", abort));
-      request.upload.addEventListener("progress", (event) => {
-        if (event.lengthComputable) onFraction(event.loaded / event.total);
-      });
-      request.addEventListener("load", () => resolve(request));
-      request.addEventListener("abort", () => reject(new Error(t("Upload cancelled."))));
-      request.addEventListener("error", () => reject(new Error(t("Could not reach the server. Try again."))));
-      request.send(body);
-    });
   }
 
   return {
@@ -526,6 +399,17 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
       }
       return references.open(id, blobId, options, (entry, context) =>
         download(entry, action !== "download" && previewTypes.has(entry.contentType), context, onProgress));
+    },
+    reconcile(uploads, confirm) {
+      const known = new Set(attachments.toArray().map(entry => entry?.blobId));
+      recoverable = uploads.filter(upload => {
+        if (known.has(upload.blobId)) {
+          confirm(upload.blobId);
+          return false;
+        }
+        return Date.now() - Date.parse(upload.createdAt) >= 86400000;
+      });
+      if (uploads.length || list.querySelector(".interrupted-upload")) render();
     },
     setEditing(enabled) {
       if (enabled === canEdit) return;
@@ -586,14 +470,6 @@ async function imageAsPng(image, expectedUrl) {
   });
 }
 
-function button(label, action) {
-  const element = document.createElement("button");
-  element.type = "button";
-  element.textContent = t(label);
-  element.addEventListener("click", action);
-  return element;
-}
-
 async function makeThumbnail(file) {
   if (!previewTypes.has(file.type) || typeof createImageBitmap !== "function") return null;
   let image;
@@ -644,32 +520,10 @@ function setTransferPhase(row, phase) {
 
 function setProgress(row, fraction) {
   const percent = Number.isFinite(fraction) ? Math.min(100, Math.round(fraction * 100)) : 0;
-  row.querySelector("progress").value = percent;
-  row.lastElementChild.textContent = `${percent}%`;
-}
-
-/** Feeds a stream chunk by chunk into a sink; resolves with the closed body. */
-async function sinkThrough(stream, sink, signal) {
-  const reader = stream.getReader();
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      await sink.write(value);
-    }
-    return await sink.close();
-  } finally {
-    await reader.cancel();
-  }
-}
-
-function attachmentUrl(slug, blobId, name = null, spaceId = null) {
-  const base = `/api/pads/${encodeURIComponent(slug)}/attachments/${encodeURIComponent(blobId)}`;
-  const params = new URLSearchParams();
-  if (name !== null) params.set("name", name);
-  if (spaceId) params.set("spaceId", spaceId);
-  return params.size ? `${base}?${params}` : base;
+  const bar = row.querySelector("progress");
+  if (bar.value !== percent) bar.value = percent;
+  const label = `${percent}%`;
+  if (row.lastElementChild.textContent !== label) row.lastElementChild.textContent = label;
 }
 
 /** Shows (or clears, with null) the upload/removal error line. */
@@ -681,33 +535,4 @@ function showError(message) {
   }
   errorLine.textContent = message;
   errorLine.hidden = false;
-}
-
-/** The server's clear error text, or a fallback when the body is unreadable. */
-function errorMessageOf(request) {
-  try {
-    const body = JSON.parse(request.responseText);
-    if (typeof body.error === "string" && body.error.length > 0) return t(body.error);
-  } catch {
-    // fall through to the generic message
-  }
-  return t("Attaching the file failed.");
-}
-
-/** The download response's clear error text, or a fallback. */
-async function serverErrorOf(response) {
-  try {
-    const body = await response.json();
-    if (typeof body.error === "string" && body.error.length > 0) return t(body.error);
-  } catch {
-    // fall through to the generic message
-  }
-  return t("The Attachment could not be downloaded.");
-}
-
-function formatBytes(bytes) {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
 }

@@ -23,9 +23,11 @@ export function startCleanupSweep(options: {
     const deleted: string[] = [];
     for (const pad of options.store.expiredPads(now)) {
       const current = options.store.getPad(pad.slug);
-      if (current?.expiresAt && Date.parse(current.expiresAt) <= +now &&
-          await options.store.removePad(pad.slug, options.onPadDeleted)) {
-        deleted.push(pad.slug);
+      if (!current?.expiresAt || current.spaceId !== pad.spaceId || Date.parse(current.expiresAt) > +now) continue;
+      try {
+        if (await options.store.removePad(pad.slug, options.onPadDeleted)) deleted.push(pad.slug);
+      } catch (error) {
+        console.error("Could not remove expired space", pad.slug, error);
       }
     }
     return deleted;

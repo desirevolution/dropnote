@@ -1,3 +1,4 @@
+import { EditorState } from "./editor-state.ts";
 import { initEditorMetrics, initEditorToast, initEditorToolbar } from "./editor-ui.js";
 import { initEditorHelp } from "./editor-help.js";
 import { initReferenceActions } from "./reference-actions.js";
@@ -57,6 +58,7 @@ filesUrl.searchParams.set("view", "files");
 const readModeKey = `dropnote:read-mode:${metadata.slug}:${metadata.createdAt}`;
 const api = `/api/pads/${encodeURIComponent(metadata.slug)}`;
 
+const ui = new EditorState();
 let doc;
 let sync;
 let note;
@@ -66,19 +68,8 @@ let pinTimer;
 let proof;
 let guestKey;
 let generation = 0;
-let writable = false;
-let readMode = false;
-let connectionState = "connecting";
-let changesPending = false;
-let noteText = "";
 let lastExportTime = 0;
 let noteReplacement;
-let fileCount = 0;
-let clearing = false;
-let managing = false;
-let readingClipboard = false;
-let canUndo = false;
-let canRedo = false;
 let lockChannel;
 let uploadNoticeTimer;
 let enteringWorkspace = false;
@@ -114,7 +105,7 @@ function navigateReference(ref, address) {
 const desktopPointer = window.matchMedia("(pointer: fine)");
 
 function focusDesktopNote() {
-  if (desktopPointer.matches && writable && !workspace.hidden && tabs.selected === "note" &&
+  if (desktopPointer.matches && ui.writable && !workspace.hidden && tabs.selected === "note" &&
       !document.querySelector("dialog[open]")) note?.focus();
 }
 
@@ -147,25 +138,25 @@ const tabs = initWorkspaceTabs({
 setStorageUser(metadata.username);
 const padActions = initPadActions();
 const guestLinks = initGuestLinks(api, encryption, () => proof, () => guestKey,
-  () => connectionState === "writable" || connectionState === "readonly" ? doc : null, metadata.spaceId);
+  () => ui.active ? doc : null, metadata.spaceId);
 initSpaceAccess(api, deleteSpace, metadata.unreadGrantId, () => { attachments?.clearReferenceCache(); referenceActions.clear(); }, list => referenceActions.spaces(list));
 const navigation = initPadNavigation(metadata);
 const referenceActions = initReferenceActions({ metadata, editor: () => note, attachments: () => attachments,
-  picker: () => referencePicker, canRead: () => !workspace.hidden && tabs.selected === "note" && ["writable", "readonly"].includes(connectionState),
-  canEdit: () => writable, notice: referenceNotice, navigate: navigateReference, onRestoreFocus: focusDesktopNote });
+  picker: () => referencePicker, canRead: () => !workspace.hidden && tabs.selected === "note" && ui.active,
+  canEdit: () => ui.writable, notice: referenceNotice, navigate: navigateReference, onRestoreFocus: focusDesktopNote });
 function pendingBeforeUnload(event) { event.preventDefault(); event.returnValue = ""; }
 function setPendingChanges(pending) {
-  changesPending = pending;
+  ui.changesPending = pending;
   if (pending) window.addEventListener("beforeunload", pendingBeforeUnload);
   else window.removeEventListener("beforeunload", pendingBeforeUnload);
 }
 const referencePicker = initReferencePicker({ metadata, editor: () => note, attachments: () => attachments,
-  canInsert: () => writable && tabs.selected === "note" && !workspace.hidden,
+  canInsert: () => ui.writable && tabs.selected === "note" && !workspace.hidden,
   create: padActions.createForReference, cancelCreate: padActions.cancelReferenceCreation,
   notice, onRestoreFocus: focusDesktopNote, onSpaces: list => referenceActions.spaces(list), onMetadata: space => referenceActions.remember(space) });
 const editorHelp = initEditorHelp({ editor: () => note,
-  canRead: () => !workspace.hidden && tabs.selected === "note" && ["writable", "readonly"].includes(connectionState),
-  canEdit: () => writable, picker: () => referencePicker,
+  canRead: () => !workspace.hidden && tabs.selected === "note" && ui.active,
+  canEdit: () => ui.writable, picker: () => referencePicker,
   readTab: () => localValue("dropnote:editor-help-tab"), saveTab: tab => saveLocal("dropnote:editor-help-tab", tab),
   notice: referenceNotice, restoreFocus: focusDesktopNote });
 $("editor-help").addEventListener("click", () => editorHelp.open());
@@ -234,11 +225,12 @@ for (const preference of viewPreferences) {
   });
 }
 const readModeOption = $("read-mode");
-if (readModeOption) readModeOption.checked = readMode = localValue(readModeKey) === "1";
+if (readModeOption) readModeOption.checked = ui.readMode = localValue(readModeKey) === "1";
 function setReadMode(enabled) {
-  readMode = enabled;
+  const wasWritable = ui.writable;
+  ui.readMode = enabled;
   if (readModeOption) readModeOption.checked = enabled;
-  applyEditingState();
+  applyEditingState(wasWritable);
 }
 function changeReadMode(enabled) {
   setReadMode(enabled);
@@ -269,10 +261,10 @@ $("find-note").addEventListener("click", () => note?.openSearch());
 $("undo-note").addEventListener("click", () => note?.undo());
 $("redo-note").addEventListener("click", () => note?.redo());
 $("paste-note").addEventListener("click", async () => {
-  if (!canReplaceNote() || readingClipboard) return;
+  if (!canReplaceNote() || ui.readingClipboard) return;
   const editor = note;
   const mayPaste = () => note === editor && canReplaceNote() && !document.querySelector("dialog[open]");
-  readingClipboard = true;
+  ui.readingClipboard = true;
   noteClipboardStatus.textContent = "";
   updateActions();
   try {
@@ -290,20 +282,20 @@ $("paste-note").addEventListener("click", async () => {
       editor.focusEnd();
     }
   } finally {
-    readingClipboard = false;
+    ui.readingClipboard = false;
     updateActions();
   }
 });
-function canExportNote() { return !!noteText && !workspace.hidden; }
-function readableNote() { return readableReferences(noteText, referenceActions.label); }
-noteCopy.addEventListener("click", () => { if (canExportNote()) void copyText(noteText, noteClipboardStatus, t("Text copied.")); });
+function canExportNote() { return !!ui.noteText && !workspace.hidden; }
+function readableNote() { return readableReferences(ui.noteText, referenceActions.label); }
+noteCopy.addEventListener("click", () => { if (canExportNote()) void copyText(ui.noteText, noteClipboardStatus, t("Text copied.")); });
 readableCopy.addEventListener("click", () => { if (canExportNote()) void copyText(readableNote(), noteClipboardStatus, t("Readable text copied.")); });
 
 function downloadNote(readable = false) {
   if (!canExportNote()) return;
 
   lastExportTime = Math.max(Date.now(), lastExportTime + 1);
-  const blob = new Blob([readable ? readableNote() : noteText], { type: "text/plain;charset=utf-8" });
+  const blob = new Blob([readable ? readableNote() : ui.noteText], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -328,17 +320,17 @@ document.addEventListener("paste", (event) => {
   if (!text) return;
 
   event.preventDefault();
-  if (!noteText) {
+  if (!ui.noteText) {
     note.replaceText(text);
     return;
   }
-  noteReplacement = { text, original: noteText };
+  noteReplacement = { text, original: ui.noteText };
   replaceNoteDialog.showModal();
 });
 
 replaceNoteDialog.querySelector("form").addEventListener("submit", (event) => {
   if (event.submitter?.value !== "replace" || !canReplaceNote() || !noteReplacement) return;
-  if (noteReplacement.original !== noteText) {
+  if (noteReplacement.original !== ui.noteText) {
     notice(t("The note changed while you were confirming. Paste again to replace it."));
     return;
   }
@@ -349,7 +341,7 @@ replaceNoteDialog.addEventListener("close", () => {
 });
 
 function canReplaceNote() {
-  return writable && note && !workspace.hidden && tabs.selected === "note";
+  return ui.writable && note && !workspace.hidden && tabs.selected === "note";
 }
 
 function cancelNoteReplacement() {
@@ -391,22 +383,13 @@ function showExpiry(expiresAt) {
 }
 
 function updateActions() {
-  noteCopy.disabled = noteDownload.disabled = readableCopy.disabled = readableDownload.disabled = !canExportNote();
-  const states = {
-    "insert-reference": !writable,
-    "editor-help": connectionState !== "writable" && connectionState !== "readonly",
-    "find-note": connectionState !== "writable" && connectionState !== "readonly",
-    "paste-note": !writable || readingClipboard,
-    "undo-note": !writable || !canUndo,
-    "redo-note": !writable || !canRedo,
-    "rename-space": !writable || managing,
-    "clear-note": !writable || !noteText,
-    "clear-files": !writable || !fileCount || clearing,
-    "change-ttl": !writable || managing,
-    "delete-pad": managing,
-  };
-  for (const [id, disabled] of Object.entries(states)) {
-    if ($(id)) $(id).disabled = disabled;
+  const disabled = !canExportNote();
+  for (const action of [noteCopy, noteDownload, readableCopy, readableDownload]) {
+    if (action.disabled !== disabled) action.disabled = disabled;
+  }
+  for (const [id, blocked] of Object.entries(ui.disabledActions)) {
+    const action = $(id);
+    if (action && action.disabled !== blocked) action.disabled = blocked;
   }
 }
 
@@ -415,16 +398,17 @@ function setState(state) {
     clearTimeout(pinTimer);
     writeToken = null;
   }
-  const active = state === "writable" || state === "readonly";
+  const wasWritable = ui.writable;
+  ui.connection = state;
+  const active = ui.active;
   if (active) {
     workspace.hidden = false;
-    tabs.showInitial(noteText, fileCount);
+    tabs.showInitial(ui.noteText, ui.fileCount);
   }
-  connectionState = state;
   if (!active) referenceActions.close();
   else { highlightReferenceFile(true); referenceActions.refresh(); }
   guestLinks?.refreshControls();
-  applyEditingState();
+  applyEditingState(wasWritable);
 
   if (active && enteringWorkspace) {
     enteringWorkspace = false;
@@ -436,34 +420,23 @@ function setState(state) {
   }
 }
 
-function applyEditingState() {
-  const wasWritable = writable;
-  writable = connectionState === "writable" && !readMode;
-  if (!writable) { cancelNoteReplacement(); referencePicker.close(); if (wasWritable) referenceActions.close(); }
-  $("unlock-editing").hidden = readMode || connectionState !== "readonly" || !metadata.pinProtected || metadata.canEdit === false;
+function applyEditingState(wasWritable) {
+  if (!ui.writable) { cancelNoteReplacement(); referencePicker.close(); if (wasWritable) referenceActions.close(); }
+  $("unlock-editing").hidden = !ui.canUnlock(metadata.pinProtected, metadata.canEdit);
   updateSyncStatus();
-  note?.setEditing(writable);
-  editorToolbar.readOnly(connectionState === "readonly" || readMode);
+  note?.setEditing(ui.writable);
+  editorToolbar.readOnly(ui.readOnly);
   editorHelp.refresh();
-  attachments?.setEditing(writable);
+  attachments?.setEditing(ui.writable);
   updateActions();
 }
 
 function updateSyncStatus() {
-  const active = connectionState === "writable" || connectionState === "readonly";
-  const failed = connectionState === "unreadable" || connectionState === "missing";
-  const showPending = changesPending;
-  syncStatus.dataset.state = failed ? "error" : active && !showPending ? "live" : "pending";
-  const label = {
-    writable: t(readMode ? "Read only" : "Synced"),
-    readonly: t("Read only"),
-    connecting: t("Connecting…"),
-    reconnecting: t("Connection lost · reconnecting…"),
-    unreadable: t("Sync unavailable"),
-    missing: t("Space unavailable"),
-    locked: t("Locked"),
-  }[connectionState];
-  const status = showPending ? (writable ? t("Changes pending") : `${label} · ${t("Changes pending")}`) : label;
+  const { kind, label: message } = ui.status;
+  if (syncStatus.dataset.state !== kind) syncStatus.dataset.state = kind;
+  const label = t(message);
+  const showPending = ui.changesPending;
+  const status = showPending ? (ui.writable ? t("Changes pending") : `${label} · ${t("Changes pending")}`) : label;
   if (syncStatus.textContent !== status) { syncStatus.textContent = status; syncStatus.title = status; }
 }
 
@@ -515,12 +488,14 @@ async function openPad(key = null) {
     positionStorage: { read: () => localValue(positionKey), write: value => saveLocal(positionKey, value) },
     onMetrics: editorMetrics,
     onText(value) {
-      noteText = value;
-      updateActions();
+      const wasEmpty = !ui.noteText;
+      ui.noteText = value;
+      if (wasEmpty !== !value) updateActions();
     },
     onHistory(undo, redo) {
-      canUndo = undo;
-      canRedo = redo;
+      if (ui.canUndo === undo && ui.canRedo === redo) return;
+      ui.canUndo = undo;
+      ui.canRedo = redo;
       updateActions();
     },
     onCursor(position) {
@@ -533,7 +508,7 @@ async function openPad(key = null) {
     writeHeaders,
     onUploaded: showUploadNotice,
     onCount(count) {
-      fileCount = count;
+      ui.fileCount = count;
       tabs.setFileCount(count);
       referenceActions.refresh();
       highlightReferenceFile();
@@ -543,6 +518,7 @@ async function openPad(key = null) {
   enteringWorkspace = true;
   sync = startLiveSync(doc, {
     metadata, key, proof, cursorKey,
+    onUploads: (uploads, confirm) => attachments.reconcile(uploads, confirm),
     onState(state) {
       setState(state);
       if (state === "unreadable") showSyncError(t("The space data could not be read. Reload the page to try again."));
@@ -572,9 +548,9 @@ function closeWorkspace() {
   attachments?.destroy();
   doc?.destroy();
   sync = note = attachments = doc = undefined;
-  noteText = "";
+  ui.noteText = "";
   editorMetrics(null);
-  fileCount = 0;
+  ui.fileCount = 0;
   tabs.setFileCount(0);
   hideUploadNotice();
   proof = writeToken = guestKey = null;
@@ -585,7 +561,7 @@ function closeWorkspace() {
   workspace.hidden = true;
   editorToolbar.close();
   noteClipboardStatus.textContent = "";
-  canUndo = canRedo = false;
+  ui.canUndo = ui.canRedo = false;
   updateActions();
   setPendingChanges(false);
 }
@@ -674,40 +650,40 @@ initPinUnlock(metadata, {
 });
 
 $("clear-note")?.addEventListener("click", () => {
-  if (writable && window.confirm(t("Clear all text in Default?"))) note.clear();
+  if (ui.writable && window.confirm(t("Clear all text in Default?"))) note.clear();
 });
 $("clear-files")?.addEventListener("click", async () => {
-  if (!writable || clearing) return;
+  if (!ui.writable || ui.clearing) return;
   const ids = new Set(attachments.localReferenceFiles().map(file => file.blobId));
-  if (!window.confirm(referenceDeleteMessage(t("Remove all {count} files from Default?", { count: fileCount }),
+  if (!window.confirm(referenceDeleteMessage(t("Remove all {count} files from Default?", { count: ui.fileCount }),
     doc.getText("note").toString(), metadata.spaceId, ids))) return;
-  clearing = true;
+  ui.clearing = true;
   updateActions();
   try {
     await attachments.clear();
   } finally {
-    clearing = false;
+    ui.clearing = false;
     updateActions();
   }
 });
 
 $("delete-pad")?.addEventListener("click", async () => {
-  if (managing) return;
+  if (ui.managing) return;
   const current = generation;
-  managing = true;
+  ui.managing = true;
   updateActions();
   try {
     await deleteSpace(metadata);
   } catch (error) {
     if (generation === current) notice(error.message || t("Could not delete this space."));
   } finally {
-    managing = false;
+    ui.managing = false;
     updateActions();
   }
 });
 
 async function deleteSpace(space) {
-  const text = !workspace.hidden && ["writable", "readonly"].includes(connectionState) ? doc?.getText("note").toString() ?? "" : "";
+  const text = !workspace.hidden && ui.active ? doc?.getText("note").toString() ?? "" : "";
   if (!window.confirm(referenceDeleteMessage(t("Delete “{name}”, its note and all its files?", { name: spaceLabel(space.slug, space.displayName) }), text, space.spaceId))) return false;
   const response = await fetch(`/api/pads/${encodeURIComponent(space.slug)}`, {
     method: "DELETE",
@@ -729,13 +705,13 @@ $("rename-space")?.addEventListener("click", () => {
 });
 $("rename-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!writable || managing) return;
+  if (!ui.writable || ui.managing) return;
   const current = generation;
   const submit = event.currentTarget.querySelector('button[type="submit"]');
   const errorLine = $("rename-error");
   const displayName = $("display-name").value.trim();
   errorLine.hidden = true;
-  submit.disabled = managing = true;
+  submit.disabled = ui.managing = true;
   updateActions();
   try {
     const response = await fetch(api, {
@@ -757,19 +733,19 @@ $("rename-form")?.addEventListener("submit", async (event) => {
       errorLine.hidden = false;
     }
   } finally {
-    submit.disabled = managing = false;
+    submit.disabled = ui.managing = false;
     updateActions();
   }
 });
 
 $("ttl-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!writable || managing) return;
+  if (!ui.writable || ui.managing) return;
   const current = generation;
   const submit = $("ttl-form").querySelector('button[type="submit"]');
   const errorLine = $("ttl-error");
   errorLine.hidden = true;
-  submit.disabled = managing = true;
+  submit.disabled = ui.managing = true;
   updateActions();
   try {
     const response = await fetch(`${api}/ttl`, {
@@ -787,7 +763,7 @@ $("ttl-form").addEventListener("submit", async (event) => {
       errorLine.hidden = false;
     }
   } finally {
-    submit.disabled = managing = false;
+    submit.disabled = ui.managing = false;
     updateActions();
   }
 });

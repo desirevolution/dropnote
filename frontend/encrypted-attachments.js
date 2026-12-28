@@ -28,6 +28,10 @@ export const CHUNK_BYTES = 1_048_576;
 /** Envelope overhead per chunk: 4-byte length prefix + version + nonce + tag. */
 const ENVELOPE_BYTES = 4 + 1 + 12 + 16;
 
+export function plaintextSize(bytes) {
+  return Math.max(0, bytes - Math.ceil(bytes / (CHUNK_BYTES + ENVELOPE_BYTES)) * ENVELOPE_BYTES);
+}
+
 /** Anything outside these bounds is not a chunk frame of this container. */
 const MIN_FRAME_BYTES = 1 + 12 + 16 + 1; // a chunk holds at least 1 byte
 const MAX_FRAME_BYTES = 1 + 12 + 16 + CHUNK_BYTES; // a chunk never exceeds CHUNK_BYTES

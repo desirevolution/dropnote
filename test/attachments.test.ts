@@ -6,6 +6,8 @@
  */
 import { randomBytes } from "node:crypto";
 import http from "node:http";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeTempDataDir, startServer } from "./helpers/server.ts";
@@ -83,6 +85,7 @@ test("uploads above the per-file limit are rejected with a clear error", async (
       });
       assert.equal(ok.status, 201, "uploads below the limit still succeed");
       const { blobId } = await ok.json() as { blobId: string };
+      assert.match(blobId, /^[0-9a-f]{32}$/);
       const missing = await fetch(`${attachmentsUrl(server.baseUrl)}/ffffffffffffffffffffffffffffffff`);
       assert.equal(missing.status, 404, "the rejected oversized upload stored no blob");
     });
@@ -248,3 +251,24 @@ test("a client joining later sees the Pad's current attachment list from the rep
     request.end(payload);
   });
 }
+
+test("a concurrent upload reserves quota and releases it after abort", async () => {
+  const dataDir = await makeTempDataDir();
+  const server = await startServer({ dataDir, env: { MAX_INSTANCE_SIZE: "1KB" } });
+  const url = attachmentsUrl(server.baseUrl);
+  const dir = join(dataDir, "pads", "default", "attachments");
+  const pending = http.request(url, { method: "POST", headers: { "content-length": 900 } });
+  pending.on("error", () => {}); // expected socket reset when aborting
+  const send = () => fetch(url, { method: "POST", body: randomBytes(600) });
+  try {
+    pending.write(Buffer.alloc(1));
+    await waitFor(() => existsSync(dir) && readdirSync(dir).some(name => name.endsWith(".part")), "partial upload");
+    assert.equal((await send()).status, 413);
+    pending.destroy();
+    await waitFor(() => !readdirSync(dir).length, "aborted upload cleanup");
+    assert.equal((await send()).status, 201);
+  } finally {
+    pending.destroy();
+    await server.stop();
+  }
+});

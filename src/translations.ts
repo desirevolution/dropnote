@@ -355,6 +355,8 @@ const german: Record<string, string> = {
   "The image preview has changed.": "Die Bildvorschau hat sich geändert.",
   "Could not encode the image as PNG.": "Das Bild konnte nicht als PNG gespeichert werden.",
   "View": "Ansehen",
+  "Interrupted upload": "Unterbrochener Upload",
+  "Recover file": "Datei wiederherstellen",
   "Retry": "Erneut versuchen",
   "Dismiss": "Ausblenden",
   "Encrypting": "Wird verschlüsselt",

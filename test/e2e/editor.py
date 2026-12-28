@@ -294,6 +294,40 @@ def run(browser, base):
     guest_context.close()
     print("PASS: real plain guest redemption, sanitized references, local download and help", flush=True)
 
+    recovery = context.new_page()
+    create(recovery, base, "recover-test", "Recovery")
+    upload = recovery.request.post(base + "/api/pads/recover-test/attachments",
+                                   headers={"x-upload-confirm": "sync"}, data=b"interrupted")
+    assert upload.status == 201
+    recovery.add_init_script("const now = Date.now.bind(Date); Date.now = () => now() + 90000000;")
+    goto_note(recovery, base + "/p/recover-test")
+    recovery.locator("#files-tab").click()
+    recovery.get_by_role("button", name="Recover file").click(timeout=5000)
+    expect(recovery.locator("#sync-status")).to_have_text("Synced")
+    recovery.reload()
+    expect(recovery.locator("#attachments li")).to_have_count(1)
+    expect(recovery.locator("#attachments")).to_contain_text("recovered-")
+    with recovery.expect_download() as downloaded:
+        recovery.locator("#attachments a[download]").click(timeout=5000)
+    assert Path(downloaded.value.path()).read_bytes() == b"interrupted"
+    peer = context.new_page()
+    goto_note(peer, base + "/p/recover-test?view=note")
+    peer.locator("#files-tab").click()
+    expect(peer.locator("#attachments li")).to_have_count(1)
+    original = recovery.locator("#attachments a[download]").element_handle()
+    original.focus()
+    peer.locator("#attachment-input").set_input_files({"name": "second.txt", "mimeType": "text/plain", "buffer": b"second"})
+    expect(recovery.locator("#attachments li")).to_have_count(2)
+    assert original.evaluate("el => el.isConnected && document.activeElement === el")
+    peer.once("dialog", lambda dialog: dialog.accept())
+    peer.locator("#attachments li").filter(has_text="second.txt").locator(".file-remove").click()
+    expect(recovery.locator("#attachments li")).to_have_count(1)
+    assert original.evaluate("el => el.isConnected && document.activeElement === el")
+    peer.close()
+    print("PASS: file action keeps focus and DOM identity on remote addition and removal", flush=True)
+    recovery.close()
+    print("PASS: interrupted upload recovery and download after reload", flush=True)
+
     for width in (768, 375, 320):
         a.set_viewport_size({"width": width, "height": 800})
         a.wait_for_function("""() => {

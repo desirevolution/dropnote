@@ -7,7 +7,7 @@ const remote = Symbol("remote");
 const encode = new TextEncoder();
 const decode = new TextDecoder();
 
-export function startLiveSync(doc, { metadata, key, proof, cursorKey, onState, onPendingChange, onPresence, onExpiry, onMissing }) {
+export function startLiveSync(doc, { metadata, key, proof, cursorKey, onState, onPendingChange, onPresence, onExpiry, onMissing, onUploads }) {
   const codec = key ? createUpdateCodec(key) : null;
   const pending = [];
   let socket;
@@ -28,7 +28,7 @@ export function startLiveSync(doc, { metadata, key, proof, cursorKey, onState, o
 
   doc.on("update", (update, origin) => {
     if (origin === remote || stopped) return;
-    pending.push({ update });
+    pending.push({ update, upload: origin?.upload });
     if (pending.length === 1) onPendingChange(true);
     flush();
   });
@@ -107,10 +107,15 @@ export function startLiveSync(doc, { metadata, key, proof, cursorKey, onState, o
           writable = message.writable;
           if (!writable) pin = null;
           onState(writable ? "writable" : "readonly");
+          if (writable) onUploads?.(message.uploads ?? [], id => {
+            // A local, unacknowledged insertion also appears in the document.
+            if (!pending.some(item => item.upload === id)) connection.send("uploaded:" + id);
+          });
           flush();
         } else if (message.type === "update-accepted" && sending) {
           clearTimeout(ackTimer);
-          pending.shift();
+          const accepted = pending.shift();
+          if (accepted.upload) connection.send("uploaded:" + accepted.upload);
           if (pending.length === 0) onPendingChange(false);
           sending = false;
           flush();
