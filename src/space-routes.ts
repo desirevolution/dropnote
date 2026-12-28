@@ -241,10 +241,29 @@ export function registerSpaceRoutes(app: Express, store: PadStore, config: Confi
       return;
     }
     if (!requireCapability(req, res, pad, options.pins)) return;
-    const body = (req.body ?? {}) as { ttl?: unknown };
-    const ttlSeconds = ttlFrom(body.ttl, config.defaultTtlSeconds, config.maxTtlSeconds, res);
-    if (ttlSeconds === undefined) return; // an invalid TTL was already answered
-    const updated = store.extendPad(pad.slug, ttlSeconds);
+    const body = (req.body ?? {}) as { ttl?: unknown; expiresAt?: unknown; expectedExpiresAt?: unknown };
+    if (body.expectedExpiresAt !== undefined && body.expectedExpiresAt !== pad.expiresAt) {
+      res.status(409).json({ error: "Expiry changed. Reopen the dialog." });
+      return;
+    }
+    let updated;
+    if (body.expiresAt !== undefined) {
+      const now = Date.now();
+      const target = typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : NaN;
+      if (typeof body.expiresAt !== "string" || !(target > now) || new Date(target).toISOString() !== body.expiresAt || body.ttl !== undefined) {
+        res.status(400).json({ error: "Choose a future date." });
+        return;
+      }
+      if (config.maxTtlSeconds !== null && target - now > config.maxTtlSeconds * 1000) {
+        res.status(400).json({ error: "Expiry exceeds MAX_TTL." });
+        return;
+      }
+      updated = store.setExpiry(pad.slug, body.expiresAt);
+    } else {
+      const seconds = ttlFrom(body.ttl, config.defaultTtlSeconds, config.maxTtlSeconds, res);
+      if (seconds === undefined) return;
+      updated = store.extendPad(pad.slug, seconds);
+    }
     options.onExpiryChanged?.(pad.slug, updated?.expiresAt ?? null);
     res.status(200).json({ slug: pad.slug, expiresAt: updated?.expiresAt ?? null });
   });

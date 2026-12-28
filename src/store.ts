@@ -459,9 +459,12 @@ export class PadStore {
 
   /** Sets a new expiry for a still-live Pad (management: TTL extension). */
   extendPad(slug: string, ttlSeconds: number | null): PadRecord | undefined {
+    return this.setExpiry(slug, ttlSeconds === null ? null : new Date(Date.now() + ttlSeconds * 1_000).toISOString());
+  }
+
+  setExpiry(slug: string, expiresAt: string | null): PadRecord | undefined {
     const pad = this.#index.pads[slug];
     if (!pad) return undefined;
-    const expiresAt = ttlSeconds === null ? null : new Date(Date.now() + ttlSeconds * 1_000).toISOString();
     this.#commit(pad, { expiresAt });
     return structuredClone(pad);
   }

@@ -12,8 +12,8 @@ export const SMART_NOTE_CSS = `
   #note[data-active-line="true"] .cm-focused .cm-activeLineGutter { background: var(--editor-active); color: var(--fg); }
   .editor-status-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2rem; padding: .3rem .75rem; border-top: 1px solid var(--border, GrayText); background: var(--surface, Canvas); color: var(--muted, GrayText); font: .75rem/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
   #note-sync-slot { min-width: 0; overflow: hidden; }
-  #note-sync-slot #sync-status { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #note-sync-slot #sync-status::before { display: inline-block; margin-inline-end: .4em; }
+  #note-sync-slot #sync-status { display: inline-flex; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sync-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .editor-metrics { display: flex; align-items: center; justify-content: flex-end; gap: .8rem; margin-inline-start: auto; white-space: nowrap; }
   .editor-metrics > :empty { display: none; }
   .editor-toast { position: fixed; inset-inline-end: 1rem; inset-block-end: 1rem; z-index: 20; max-width: calc(100vw - 2rem); margin: 0; padding: .65rem .85rem; background: var(--surface, Canvas); border: 1px solid var(--border, GrayText); color: var(--fg, CanvasText); border-radius: .35rem; box-shadow: 0 .25rem 1rem #0003; font: .875rem/1.4 system-ui, sans-serif; pointer-events: none; }

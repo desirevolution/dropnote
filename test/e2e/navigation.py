@@ -1,4 +1,5 @@
 """Navigation smoke tests with two isolated profiles and a separate account."""
+from datetime import datetime, timedelta
 import os
 import re
 import socket
@@ -46,6 +47,22 @@ def run(browser, multi):
             a.goto(url)
             synced(a)
             synced(b)
+            expect(a.locator("#quick-expiry")).to_be_hidden()
+            menu(a, "#change-ttl")
+            a.locator("#manage-ttl").select_option("custom")
+            a.locator("#expiry-date").fill((datetime.now() + timedelta(minutes=7)).strftime("%Y-%m-%dT%H:%M"))
+            a.locator("#ttl-form button").click()
+            deadline = b.locator("#expires-at")
+            expect(deadline).to_have_attribute("data-level", "critical")
+            before = datetime.fromisoformat(deadline.get_attribute("datetime").replace("Z", "+00:00"))
+            a.locator("#quick-expiry").click()
+            a.locator('[data-add="3600"]').click()
+            expect(deadline).to_have_attribute("data-level", "hours")
+            after = datetime.fromisoformat(deadline.get_attribute("datetime").replace("Z", "+00:00"))
+            assert after - before == timedelta(hours=1)
+            a.locator("#quick-expiry").click()
+            a.locator('[data-add="never"]').click()
+            expect(deadline).to_be_hidden()
             menu(a, "#favorite-space")
             expect(a.locator("#favorite-space")).to_have_attribute("aria-pressed", "true")
             menu(a, "#set-start-pad")

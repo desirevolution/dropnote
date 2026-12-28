@@ -3,6 +3,13 @@ import type { Language } from "./locale.ts";
 const german: Record<string, string> = {
   "More actions": "Weitere Aktionen",
   "Show status bar": "Statusleiste anzeigen",
+  "Extend from the current expiry": "Ab dem bisherigen Ablaufzeitpunkt verlängern",
+  "Custom date": "Datum und Uhrzeit",
+  "Choose a future date.": "Wähle einen Zeitpunkt in der Zukunft.",
+  "Expiry exceeds MAX_TTL.": "Der Zeitpunkt überschreitet MAX_TTL.",
+  "Expiry changed. Reopen the dialog.": "Ablaufzeit geändert. Öffne den Dialog erneut.",
+  "Saving…": "Wird gespeichert…",
+  "Expired": "Abgelaufen",
   "Synced": "Synchronisiert",
   "{count} words": "{count} Wörter",
   "{count} chars": "{count} Zeichen",

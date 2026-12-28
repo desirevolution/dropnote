@@ -1,3 +1,4 @@
+import { syncIndicator, expiryIndicator } from "./workspace-status.js";
 import { EditorState } from "./editor-state.ts";
 import { initEditorMetrics, initEditorToast, initEditorToolbar } from "./editor-ui.js";
 import { initEditorHelp } from "./editor-help.js";
@@ -22,7 +23,7 @@ import { initPinUnlock } from "./pin.js";
 import { copyText, initPadActions, ttlChoice } from "./pad-actions.js";
 import { initWorkspaceTabs } from "./workspace-tabs.js";
 import { initSpaceAccess } from "./space-access.js";
-import { dateLabel, forgetPad, initPadNavigation, localValue, notice, openPersonalStartPad, saveLocal, setStorageUser, storageKey } from "./pad-navigation.js";
+import { forgetPad, initPadNavigation, localValue, notice, openPersonalStartPad, saveLocal, setStorageUser, storageKey } from "./pad-navigation.js";
 
 const $ = (id) => document.getElementById(id);
 const metadata = JSON.parse($("pad-metadata").textContent);
@@ -371,18 +372,17 @@ function writeHeaders() {
   return headers;
 }
 
+const expiry = expiryIndicator($("expires-at"), $("quick-expiry"), metadata, saveExpiry);
+const updateSyncStatus = syncIndicator(syncStatus, ui);
+
 function showExpiry(expiresAt) {
   metadata.expiresAt = expiresAt;
-  const label = $("expires-at");
-  if (label) {
-    label.hidden = !expiresAt;
-    label.dateTime = expiresAt ?? "";
-    label.textContent = expiresAt ? t("Expires {date}", { date: dateLabel(expiresAt) }) : "";
-  }
+  expiry.refresh();
   navigation.refresh();
 }
 
 function updateActions() {
+  if ($("quick-expiry")) $("quick-expiry").disabled = !ui.writable || ui.managing;
   const disabled = !canExportNote();
   for (const action of [noteCopy, noteDownload, readableCopy, readableDownload]) {
     if (action.disabled !== disabled) action.disabled = disabled;
@@ -429,15 +429,6 @@ function applyEditingState(wasWritable) {
   editorHelp.refresh();
   attachments?.setEditing(ui.writable);
   updateActions();
-}
-
-function updateSyncStatus() {
-  const { kind, label: message } = ui.status;
-  if (syncStatus.dataset.state !== kind) syncStatus.dataset.state = kind;
-  const label = t(message);
-  const showPending = ui.changesPending;
-  const status = showPending ? (ui.writable ? t("Changes pending") : `${label} · ${t("Changes pending")}`) : label;
-  if (syncStatus.textContent !== status) { syncStatus.textContent = status; syncStatus.title = status; }
 }
 
 function showSyncError(message) {
@@ -738,8 +729,15 @@ $("rename-form")?.addEventListener("submit", async (event) => {
   }
 });
 
-$("ttl-form").addEventListener("submit", async (event) => {
+$("ttl-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  const choice = $("manage-ttl").value === "custom"
+    ? { expiresAt: new Date($("expiry-date").value).toISOString() }
+    : ttlChoice($("manage-ttl"));
+  saveExpiry({ ...choice, expectedExpiresAt: expiry.expected() });
+});
+
+async function saveExpiry(payload) {
   if (!ui.writable || ui.managing) return;
   const current = generation;
   const submit = $("ttl-form").querySelector('button[type="submit"]');
@@ -751,7 +749,7 @@ $("ttl-form").addEventListener("submit", async (event) => {
     const response = await fetch(`${api}/ttl`, {
       method: "POST",
       headers: { "content-type": "application/json", ...writeHeaders() },
-      body: JSON.stringify(ttlChoice($("manage-ttl"))),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) throw new Error(await responseError(response));
     const result = await response.json();
@@ -766,7 +764,7 @@ $("ttl-form").addEventListener("submit", async (event) => {
     submit.disabled = ui.managing = false;
     updateActions();
   }
-});
+}
 
 async function responseError(response) {
   const { error } = await response.json().catch(() => ({}));

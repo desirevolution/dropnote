@@ -98,3 +98,26 @@ test("a MAX_TTL shorter than DEFAULT_TTL fails boot with a clear error", async (
   assert.notEqual(code, 0, "an incoherent TTL config refuses to boot");
   assert.match(stderr, /MAX_TTL/, "the error names the variable");
 });
+
+test("absolute expiry preserves milliseconds, checks MAX_TTL and rejects stale updates", async () => {
+  const dataDir = await makeTempDataDir();
+  const server = await startServer({ dataDir, env: { DEFAULT_TTL: "1h", MAX_TTL: "2h" } });
+  try {
+    const original = (await createPad(server.baseUrl, { slug: "quick-time" })).body.expiresAt as string;
+    const change = (body: unknown) => fetch(`${server.baseUrl}/api/pads/quick-time/ttl`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const expiresAt = new Date(Date.parse(original) + 3600000).toISOString();
+    const update = { expectedExpiresAt: original, expiresAt };
+    const accepted = await change(update);
+    assert.equal(accepted.status, 200);
+    assert.equal((await accepted.json()).expiresAt, expiresAt);
+    assert.equal((await change(update)).status, 409);
+    for (const invalid of ["bad", null, new Date(0).toISOString(), new Date(Date.now() + 86400000).toISOString()]) {
+      assert.equal((await change({ expiresAt: invalid })).status, 400);
+    }
+    assert.equal((await change({ expiresAt, ttl: 30 })).status, 400);
+  } finally {
+    await server.stop();
+  }
+});

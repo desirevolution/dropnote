@@ -76,7 +76,16 @@ export const PAD_CSS = `
   .remote-cursor::before { content: ""; position: absolute; top: -.1em; left: -2px; width: 5px; height: 4px; background: var(--cursor); border-radius: 1px; }
   .workspace-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1rem; min-height: 2.65rem; align-items: center; padding: .45rem 0; color: var(--muted); font-size: .8rem; }
   #sync-status { display: inline-flex; align-items: center; gap: .45rem; }
-  #sync-status::before { content: ""; width: .48rem; height: .48rem; border-radius: 50%; background: currentColor; }
+  #sync-status svg { flex: none; width: 1.15rem; height: 1.15rem; }
+  #sync-status[data-state="pending"], #expires-at[data-level="hours"] { color: var(--warning); }
+  #sync-status[data-state="reconnecting"], #expires-at[data-level="minutes"] { color: var(--urgent); }
+  #expires-at[data-level="critical"] { color: var(--error); }
+  #quick-expiry { padding: 0; min-height: 0; font: inherit; color: inherit; }
+  .ttl-choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+  @keyframes syncing { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: no-preference) {
+    #sync-status[data-state="saving"] svg { animation: syncing 1s linear infinite; }
+  }
   #sync-status[data-state="live"] { color: var(--positive); }
   #sync-status[data-state="error"] { color: var(--error); }
 

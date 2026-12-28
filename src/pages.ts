@@ -77,6 +77,7 @@ export function renderPadPage(pad: PadRecord, options: PadPageOptions): string {
   // The Note content lives in the Pad's Live-Sync document (ADR-0002) and is
   // replayed into the editor by the client; the page itself starts empty.
   const metadata = JSON.stringify({
+    maxTtlSeconds: options.maxTtlSeconds,
     spaceId: pad.spaceId,
     slug: publicPadSlug(pad.slug),
     displayName: pad.displayName ?? null,
@@ -146,7 +147,9 @@ ${EDITOR_HELP_CSS}
       <div class="pad-meta">
         <span class="pad-mode${isEncrypted ? " encrypted" : ""}">${icon(isEncrypted ? "lock" : "unlock")} ${t(isEncrypted ? "End-to-end encrypted" : "Unencrypted")}</span>
         ${pad.pin ? `<span>${t("Editing protected by PIN")}</span>` : ""}
-        ${!fixed ? '<time id="expires-at" hidden></time>' : ""}
+        ${fixed ? "" : canManage
+          ? `<button id="quick-expiry" class="quiet" type="button" aria-haspopup="dialog" hidden disabled><time id="expires-at"></time></button>`
+          : '<time id="expires-at" hidden></time>'}
         ${username && !canManage && !fixed && pad.owner ? `<span>${t("Shared by {name}", { name: pad.owner })} · ${t(options.canEdit ? "Can edit" : "Can read")}</span>` : ""}
         <span id="start-pad-marker" class="start-marker" hidden>${icon("home")} ${t("Start page")}</span>
       </div>
@@ -513,11 +516,22 @@ ${EDITOR_HELP_CSS}
       <h2 id="ttl-title">${t("Change expiry")}</h2>
       <button type="button" class="icon-button quiet" data-close-dialog aria-label="${t("Close")}">${icon("close")}</button>
     </header>
+    <div id="ttl-shortcuts" hidden>
+      <p>${t("Extend from the current expiry")}</p>
+      <div class="ttl-choices">
+        <button type="button" data-add="3600">+ ${t("1 hour")}</button>
+        <button type="button" data-add="86400">+ ${t("24 hours")}</button>
+        <button type="button" data-add="604800">+ ${t("7 days")}</button>
+        ${options.maxTtlSeconds === null ? `<button type="button" data-add="never">${t("Never")}</button>` : ""}
+        <button type="button" id="custom-expiry">${t("Custom date")}</button>
+      </div>
+    </div>
+    <p id="ttl-error" class="form-error" role="alert" hidden></p>
     <form id="ttl-form">
       <label>${t("Expires after")}
-        <select id="manage-ttl">${ttlOptions(options.defaultTtlSeconds, options.maxTtlSeconds, language)}</select>
+        <select id="manage-ttl">${ttlOptions(options.defaultTtlSeconds, options.maxTtlSeconds, language)}<option value="custom">${t("Custom date")}</option></select>
       </label>
-      <p id="ttl-error" class="form-error" role="alert" hidden></p>
+      <label id="expiry-date-label" hidden>${t("Custom date")}<input type="datetime-local" id="expiry-date" required disabled></label>
       <div class="dialog-actions"><button type="submit" class="primary">${t("Save expiry")}</button></div>
     </form>
   </dialog>
