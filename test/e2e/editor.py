@@ -2,6 +2,7 @@
 Run from the repository root after npm run build; see test/e2e/README.md.
 """
 import os
+import zipfile
 import http.client
 from urllib.parse import urlsplit
 import re
@@ -323,6 +324,67 @@ def run(browser, base):
     peer.locator("#attachments li").filter(has_text="second.txt").locator(".file-remove").click()
     expect(recovery.locator("#attachments li")).to_have_count(1)
     assert original.evaluate("el => el.isConnected && document.activeElement === el")
+    recovery.locator("#attachment-input").set_input_files({"name": "plain.txt", "mimeType": "text/plain", "buffer": b"plain"})
+    expect(peer.locator("#attachments li")).to_have_count(2)
+    peer.locator("#select-files").check()
+    transfers = "**/api/pads/recover-test/attachments/*"
+    unexpected = []
+    def record_download(item):
+        unexpected.append(item)
+    peer.on("download", record_download)
+    peer.route(transfers, lambda route: route.fulfill(status=404, json={"error": "Missing attachment"}))
+    peer.locator("#zip-files").click()
+    expect(peer.locator("#attachment-error")).to_be_visible()
+    expect(peer.locator(".file-select:checked")).to_have_count(2)
+    peer.unroute(transfers)
+    peer.evaluate("""() => {
+        window.originalFetch = window.fetch;
+        window.fetch = (url, opts) => String(url).includes('/attachments/')
+            ? new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(opts.signal.reason)))
+            : window.originalFetch(url, opts);
+    }""")
+    peer.locator("#zip-files").click()
+    peer.locator("#cancel-zip").click()
+    expect(peer.locator("#zip-files")).to_be_visible()
+    expect(peer.locator("#attachment-error")).to_be_hidden()
+    expect(peer.locator(".file-select:checked")).to_have_count(2)
+    peer.evaluate("() => { window.fetch = window.originalFetch; }")
+    assert not unexpected
+    peer.remove_listener("download", record_download)
+    with peer.expect_download() as archive:
+        peer.locator("#zip-files").click()
+    with zipfile.ZipFile(archive.value.path()) as z:
+        assert sorted(z.read(n) for n in z.namelist()) == [b"interrupted", b"plain"]
+    peer.locator('[data-open-dialog="new-pad-dialog"]').click()
+    peer.locator("#new-pad-encrypted").check()
+    peer.locator("#create-passphrase").fill("encrypted test archive")
+    with peer.expect_navigation():
+        peer.locator('#new-pad-form button[type="submit"]').click()
+    synced(peer)
+    peer.locator("#files-tab").click()
+    for i, data in enumerate([b"one", b"two", b"three"], 1):
+        peer.locator("#attachment-input").set_input_files({"name": "Bär.txt", "mimeType": "text/plain", "buffer": data})
+        expect(peer.locator("#attachments li")).to_have_count(i)
+        if i == 2:
+            peer.locator("#select-files").check()
+    expect(peer.locator(".file-select:checked")).to_have_count(2)
+    peer.locator("#read-mode").check()
+    expect(peer.locator("#remove-selected")).to_be_hidden()
+    expect(peer.locator("#zip-warning")).to_be_visible()
+    with peer.expect_download() as archive:
+        peer.locator("#zip-files").click()
+    with zipfile.ZipFile(archive.value.path()) as z:
+        assert set(z.namelist()) == {"Bär.txt", "Bär (2).txt"}
+        assert sorted(z.read(n) for n in z.namelist()) == [b"one", b"two"]
+    peer.locator("#read-mode").uncheck()
+    peer.once("dialog", lambda dialog: dialog.dismiss())
+    peer.locator("#remove-selected").click()
+    expect(peer.locator("#attachments li")).to_have_count(3)
+    peer.once("dialog", lambda dialog: dialog.accept())
+    peer.locator("#remove-selected").click()
+    expect(peer.locator("#attachments li")).to_have_count(1)
+    expect(peer.locator("#file-selection")).to_be_hidden()
+    print("PASS: plain and encrypted ZIP, duplicate names, read mode and selective removal", flush=True)
     peer.close()
     print("PASS: file action keeps focus and DOM identity on remote addition and removal", flush=True)
     recovery.close()

@@ -27,6 +27,7 @@
     "@types/express": "^5.0.1",
     "@types/node": "^26.6.6",
     "@types/ws": "^8.18.2",
+    "client-zip": "^2.6.0",
     "esbuild": "^0.28.2",
     "qrcode": "^1.5.4",
     "typescript": "^7.0.2",

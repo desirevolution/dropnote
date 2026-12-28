@@ -84,7 +84,14 @@ export function createFileRows({ slug, spaceId, encrypted, download, removeAttac
     });
     reference.className = "file-action quiet";
     actions.append(action, reference);
-    row.append(info, actions);
+    const select = document.createElement("input");
+    select.type = "checkbox";
+    select.className = "file-select";
+    select.setAttribute("aria-label", t("Select {name}", { name: entry.name }));
+    const group = document.createElement("div");
+    group.className = "file-heading";
+    group.append(select, info);
+    row.append(group, actions);
     if (editable) {
       const remove = button("Remove", async () => {
         if (!canEdit() || !window.confirm(referenceDeleteMessage(t("Remove “{name}” from this pad?", { name: entry.name }),

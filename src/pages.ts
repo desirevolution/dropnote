@@ -311,6 +311,14 @@ ${EDITOR_HELP_CSS}
           <span class="drop-zone-title">${t("Choose files")}</span>
           <span class="drop-zone-hint">${t("Or drop files here")}</span>
         </button>
+        <div id="file-selection" hidden>
+          <label class="checkbox-field"><input type="checkbox" id="select-files"> ${t("Select all")}</label>
+          <span id="selected-count" role="status"></span>
+          <button type="button" id="zip-files" hidden>${t("Download ZIP")}</button>
+          <button type="button" id="cancel-zip" hidden>${t("Cancel")}</button>
+          <button type="button" class="danger" id="remove-selected" hidden>${t("Remove selected")}</button>
+          <small id="zip-warning" hidden>${isEncrypted ? t("The ZIP contains unencrypted files.") : ""}</small>
+        </div>
         <ul id="attachments" aria-label="${t("Uploaded files")}"></ul>
         <p class="files-empty" id="files-empty" hidden>${t("No files yet.")}</p>
       </div>

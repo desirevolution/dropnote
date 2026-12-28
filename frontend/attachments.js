@@ -1,3 +1,4 @@
+import { fileSelection } from "./file-selection.js";
 import { createFileTransfer } from "./file-transfer.js";
 import { createFileRows, reconcileRows, previewTypes, button, formatBytes } from "./file-list.js";
 import { KEEP_SAVED_MS, sweepStaleTemps } from "./transfer-sink.js";
@@ -64,6 +65,10 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
   const rowFor = createFileRows({
     slug, spaceId, encrypted: !!key, download, removeAttachment, showError,
     canEdit: writable, noteText: () => ydoc.getText("note").toString(),
+  });
+  const updateSelection = fileSelection({
+    signal, canEdit: writable, spaceId, noteText: () => ydoc.getText("note").toString(),
+    receive: transfer.receive, removeAttachment, showError,
   });
   attachments.observe(render);
   render();
@@ -258,6 +263,7 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
       }
     }
     reconcileRows(list, rows);
+    updateSelection(entries);
     onCount(entries.length);
   }
 
@@ -450,6 +456,7 @@ export function initAttachments(ydoc, slug, { key, spaceId, writeHeaders, onCoun
       pasteImage.disabled = true;
       uploadArea.replaceChildren();
       list.replaceChildren();
+      $("file-selection").hidden = true;
       showError(null);
     },
   };

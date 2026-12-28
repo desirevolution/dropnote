@@ -102,6 +102,11 @@ export const PAD_CSS = `
   .drop-zone.is-dragging { outline: 2px solid var(--accent); outline-offset: -2px; }
   .files-empty { padding: .5rem 0; text-align: center; }
   #attachments, #attachment-uploads, .account-list { list-style: none; margin: 0; padding: 0; }
+  #file-selection, .file-heading { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+  #file-selection { flex-wrap: wrap; margin-block-end: .75rem; font-size: .875rem; }
+  #selected-count, #zip-warning { color: var(--muted); }
+  #file-selection input, .file-select { width: 1.1rem; height: 1.1rem; flex: none; accent-color: var(--accent); cursor: pointer; }
+  #attachments li:has(.file-select:checked) { background: var(--accent-soft); border-color: var(--accent); }
   #attachments { display: grid; gap: .65rem; }
   #attachments li {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
