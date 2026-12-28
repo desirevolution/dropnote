@@ -33,4 +33,6 @@ jobs:
           .venv-e2e/bin/pip install -r test/e2e/requirements.txt
           .venv-e2e/bin/python -m playwright install --with-deps chromium
       - name: Test production bundles in Chromium
-        run: .venv-e2e/bin/python test/e2e/editor.py
+        run: |
+          .venv-e2e/bin/python test/e2e/editor.py
+          .venv-e2e/bin/python test/e2e/navigation.py
