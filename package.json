@@ -30,7 +30,7 @@
     "client-zip": "^2.6.0",
     "esbuild": "^0.28.2",
     "qrcode": "^1.5.4",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "y-codemirror.next": "^0.3.6"
   }
 }
