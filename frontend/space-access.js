@@ -1,7 +1,9 @@
 import { spaceLabel } from "../src/space-label.ts";
-import { dateLabel, isStartPad, sharingLabel, startBadge } from "./pad-navigation.js";
+import { spaceMatcher, spaceOrder } from "./space-search.ts";
+import { initSpaceSwitcher } from "./space-switcher.js";
+import { localValue, saveLocal, dateLabel, isStartPad, sharingLabel, startBadge } from "./pad-navigation.js";
 
-import { t } from "./i18n.js";
+import { t, language } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,10 +39,39 @@ export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onA
   const toast = $("access-toast");
   $("access-toast-close").addEventListener("click", () => { toast.hidden = true; });
 
+  const dialog = $("owned-spaces-dialog");
+  const query = $("space-query");
+  const filters = $("space-filters");
+  const sortKey = "dropnote:space-sort";
+  const stored = localValue(sortKey);
+  if (["created", "updated", "name"].includes(stored)) sorter.value = stored;
+  const refreshSwitcher = initSpaceSwitcher(navigation, loadOwnedSpaces);
+
   function sortSpaces(spaces) {
-    const date = (space) => sorter.value === "updated" ? space.updatedAt ?? space.createdAt : space.createdAt;
-    return spaces.sort((a, b) => Number(isStartPad(b)) - Number(isStartPad(a)) || date(b).localeCompare(date(a)));
+    return spaces.sort(spaceOrder(sorter.value, language()));
   }
+
+  function filterOverview() {
+    if (!dialog.open) return;
+    const active = [...filters.querySelectorAll("input:checked")].map(input => input.value);
+    const matches = spaceMatcher(query.value, active);
+    const visible = new Set([...navigation.spaces.values()].filter(matches).map(space => space.spaceId));
+    for (const star of dialog.querySelectorAll("[data-favorite-id]")) {
+      star.closest("li, .shared-space-entry").hidden = !visible.has(star.dataset.favoriteId);
+    }
+    for (const id of ["favorite", "recent"]) {
+      $(id + "-section").hidden = !$(id + "-list").querySelector("li:not([hidden])");
+    }
+    if (sharedList) sharedList.closest("section").hidden = !sharedList.querySelector("li:not([hidden])");
+    if ($("owned-title")) $("owned-title").hidden = !owned.querySelector("li:not([hidden])");
+    const searching = Boolean(active.length || query.value.trim());
+    $("space-empty").hidden = !searching || visible.size !== 0;
+    ownedStatus.hidden = searching && latestOwned.length === 0;
+  }
+
+  query.addEventListener("input", filterOverview);
+  filters.addEventListener("change", filterOverview);
+  dialog.addEventListener("navigation-refresh", () => { filterOverview(); refreshSwitcher(); });
 
   function showToast(message, target, action, section) {
     const link = $("access-toast-action");
@@ -124,6 +155,7 @@ export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onA
       updateSharedSpaces(sharedSpaces);
     }
     appliedRequest = Math.max(appliedRequest, request);
+    filterOverview();
     return latestOwned;
   }
 
@@ -253,10 +285,22 @@ export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onA
     if ($("owned-spaces-dialog").open) void refreshBadge();
   }, 10_000);
   const openSpaces = document.querySelector('[data-open-dialog="owned-spaces-dialog"]');
-  openSpaces.addEventListener("click", renderOwned);
-  sorter.addEventListener("change", () => {
-    if (sharedList) updateSharedSpaces(latestShared);
+  openSpaces.addEventListener("click", () => {
+    query.value = "";
+    for (const input of filters.querySelectorAll("input")) input.checked = false;
+    query.focus();
+    filterOverview();
     void renderOwned();
+  });
+  sorter.addEventListener("change", () => {
+    saveLocal(sortKey, sorter.value);
+    if (sharedList) updateSharedSpaces(latestShared);
+    const rows = new Map([...owned.children].map(row => [row.dataset.spaceId, row]));
+    for (const space of sortSpaces([...latestOwned])) {
+      const row = rows.get(space.spaceId);
+      if (row) owned.append(row);
+    }
+    filterOverview();
   });
 
   async function renderOwned() {
@@ -272,6 +316,7 @@ export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onA
       ownedStatus.textContent = spaces.length ? "" : t("You haven't created any spaces yet.");
       for (const space of sortSpaces([...spaces])) {
         const row = document.createElement("li");
+        row.dataset.spaceId = space.spaceId;
         const link = document.createElement("a");
         const detail = document.createElement("span");
         link.href = space.path;
@@ -356,7 +401,9 @@ export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onA
         actions.append(remove);
         owned.append(row);
       }
+      filterOverview();
     } catch {
+      ownedStatus.hidden = false;
       if (load === loadNumber) ownedStatus.textContent = t("My spaces could not be loaded.");
     }
   }

@@ -139,7 +139,10 @@ ${EDITOR_HELP_CSS}
 <main>
   <header class="pad-head${fixed ? " compact" : ""}">
     <div>
-      <h1${fixed ? ' class="visually-hidden"' : ' id="space-heading"'}>${escapeHtml(heading)}</h1>
+      <div class="space-title">
+        <h1 id="space-heading">${escapeHtml(heading)}</h1>
+        <button id="switch-space" type="button" class="quiet" aria-haspopup="dialog" aria-keyshortcuts="Control+Space" title="${t("Switch space")} (Ctrl+Space)" aria-label="${t("Switch space")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      </div>
       <div class="pad-meta">
         <span class="pad-mode${isEncrypted ? " encrypted" : ""}">${icon(isEncrypted ? "lock" : "unlock")} ${t(isEncrypted ? "End-to-end encrypted" : "Unencrypted")}</span>
         ${pad.pin ? `<span>${t("Editing protected by PIN")}</span>` : ""}
@@ -416,11 +419,37 @@ ${EDITOR_HELP_CSS}
     </form>
   </dialog>
 
+  <dialog id="space-switcher" aria-labelledby="switch-title">
+    <header class="dialog-head">
+      <h2 id="switch-title">${t("Switch space")}</h2>
+      <button type="button" class="icon-button quiet" data-close-dialog aria-label="${t("Close")}">${icon("close")}</button>
+    </header>
+    <input id="switch-query" type="search" role="combobox" aria-expanded="true" aria-controls="switch-results" aria-autocomplete="list" aria-label="${t("Search by name or address")}" placeholder="${t("Search by name or address")}" autocomplete="off" autofocus>
+    <p id="switch-status" role="status"></p>
+    <div id="switch-results" role="listbox" aria-labelledby="switch-title"></div>
+    <p class="switch-hint">${t("↑ ↓ Select · Enter Open · Esc Close")}</p>
+  </dialog>
+
   <dialog id="owned-spaces-dialog" aria-labelledby="owned-spaces-title">
     <header class="dialog-head">
       <h2 id="owned-spaces-title">${t("My spaces")}</h2>
       <button type="button" class="icon-button quiet" data-close-dialog aria-label="${t("Close")}">${icon("close")}</button>
     </header>
+    <input id="space-query" type="search" aria-label="${t("Search by name or address")}" placeholder="${t("Search by name or address")}" autocomplete="off" autofocus>
+    <div class="space-sort">
+      <label for="space-sort">${t("Sort by")}</label>
+      <select id="space-sort">
+        <option value="created">${t("Creation date")}</option>
+        <option value="updated">${t("Last changed")}</option>
+        <option value="name">${t("Display name")}</option>
+      </select>
+    </div>
+    <div id="space-filters" role="group" aria-label="${t("Filter spaces")}">
+      <label><input type="checkbox" value="encrypted"> ${t("Encrypted")}</label>
+      <label><input type="checkbox" value="changed"> ${t("Changed")}</label>
+      <label><input type="checkbox" value="soon"> ${t("Expires within 24 hours")}</label>
+    </div>
+    <p id="space-empty" role="status" hidden>${t("No matching spaces")}</p>
     <section id="favorite-section" hidden>
       <h3 class="spaces-section-title">${t("Favorites")}</h3>
       <ul class="account-list navigation-list" id="favorite-list"></ul>
@@ -431,10 +460,7 @@ ${EDITOR_HELP_CSS}
     </details>
     <p id="navigation-error" role="status" hidden></p>
     ${defaultSpace}
-    ${username ? `<h3 class="spaces-section-title">${t("Owned spaces")}</h3>` : ""}
-    <label class="space-sort">${t("Sort by")}
-      <select id="space-sort"><option value="created">${t("Creation date")}</option><option value="updated">${t("Last changed")}</option></select>
-    </label>
+    ${username ? `<h3 id="owned-title" class="spaces-section-title">${t("Owned spaces")}</h3>` : ""}
     <ul class="account-list" id="owned-spaces-list"></ul>
     <p class="files-empty" id="owned-spaces-status" role="status"></p>
     ${username ? `<section class="shared-spaces" aria-labelledby="shared-spaces-title" hidden>

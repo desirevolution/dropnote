@@ -199,10 +199,15 @@ export function initPadNavigation(metadata) {
     }));
   }
 
-  function refresh() {
+  function groups() {
     const favorites = new Set(favoriteIds());
     const pinned = [...favorites].map(id => spaces.get(id)).filter(Boolean);
     const recent = ids(recentKey).filter(id => !favorites.has(id)).map(id => spaces.get(id)).filter(Boolean);
+    return { favorites, pinned, recent };
+  }
+
+  function refresh() {
+    const { favorites, pinned, recent } = groups();
     const summary = ({ spaceId, path, displayName, sharedBy, canEdit }) => [spaceId, path, displayName, sharedBy, canEdit];
     const next = JSON.stringify([pinned.map(summary), recent.map(summary), storageUser ? account?.start : read(startKey)]);
     if (next !== snapshot) {
@@ -225,6 +230,7 @@ export function initPadNavigation(metadata) {
     $("shared-start-marker").hidden = storageUser ? Boolean(account?.start) : Boolean(read(startKey));
     if (current) home.setAttribute("aria-current", "page");
     else home.removeAttribute("aria-current");
+    dialog.dispatchEvent(new Event("navigation-refresh"));
     setStart.disabled = busy || Boolean(storageUser && !account) || (metadata.slug === "default" && current);
     setStart.textContent = t(current && metadata.slug !== "default" ? "Reset start page" : "Set as start page");
   }
@@ -296,7 +302,7 @@ export function initPadNavigation(metadata) {
     if (!event.key || [recentKey, startKey, favoritesKey].some(key => event.key === storageKey(key))) refresh();
   });
   refresh();
-  return { refresh, star, catalog, visit() {
+  return { refresh, star, catalog, groups, spaces, currentId: metadata.spaceId, visit() {
     const recent = new Set([metadata.spaceId, ...ids(recentKey)]);
     saveLocal(recentKey, JSON.stringify([...recent].slice(0, 5)));
     refresh();

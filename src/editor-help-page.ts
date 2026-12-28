@@ -23,7 +23,7 @@ export function renderEditorHelp(language: Language, guest = false): string {
       <p>${t("View options switch formatting on or off without changing the note. Search works on the source text and known reference names; replacing is available only when editing.")}</p>
       <dl class="editor-help-shortcuts">${[
         ["Ctrl/Cmd + F", "Find"], ["Enter / Shift + Enter", "Next / previous search match"], ["Esc", "Close search or dialog"],
-        ...(guest ? [] : [["Ctrl/Cmd + H", "Find and replace"], ["Ctrl/Cmd + K", "Insert reference"], ["Ctrl/Cmd + Z", "Undo"], ["Shift + F10", "Reference context menu"]]),
+        ...(guest ? [] : [["Ctrl + Space", "Switch space"], ["Ctrl/Cmd + H", "Find and replace"], ["Ctrl/Cmd + K", "Insert reference"], ["Ctrl/Cmd + Z", "Undo"], ["Shift + F10", "Reference context menu"]]),
         ["Ctrl/Cmd + Click", "Open link"], ["F3 / Shift + F3", "Next / previous search match"], ["Ctrl/Cmd + Enter", guest ? "Open link" : "Open link or toggle task"],
       ].map(([key, label]) => `<dt><kbd>${escape(key!)}</kbd></dt><dd>${t(label!)}</dd>`).join("")}</dl>
       <p>${t("On touch devices, tap a link to open it. Read-only links can also be opened with a normal click.")}</p>

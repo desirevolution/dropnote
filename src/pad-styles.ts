@@ -180,6 +180,29 @@ export const PAD_CSS = `
   .space-row-info .my-pad-detail { margin-block-start: .2rem; }
   .space-guest-action, .space-row-info > a.request-count { display: inline-block; margin-top: .3rem; font-size: .85rem; }
   .space-row-menu .menu-items { max-width: min(15rem, calc(100vw - 5rem)); }
+  .space-title { display: flex; align-items: center; position: relative; width: fit-content; max-width: 100%; }
+  .space-title button { flex: none; padding: .3rem; min-height: 2rem; color: var(--muted); }
+  .space-title button::after { content: ""; position: absolute; inset: 0; }
+  .space-title:hover, .space-title:focus-within { color: var(--accent); }
+  .compact .space-title h1 { font-size: 1.15rem; }
+  .pad-head > div:first-child { min-width: 0; max-width: 100%; }
+  #space-query, #switch-query { width: 100%; }
+  #space-filters { display: flex; flex-wrap: wrap; gap: .35rem .85rem; font-size: .86rem; padding-bottom: .65rem; }
+  #space-filters label { display: inline-flex; gap: .3rem; align-items: center; cursor: pointer; }
+  #space-filters input { accent-color: var(--accent); margin: 0; }
+  #space-switcher { width: min(36rem, calc(100vw - 1rem)); }
+  #switch-results { overflow-y: auto; max-height: 52dvh; margin-block: .6rem; }
+  #switch-results [role=option] { cursor: pointer; padding: .6rem .75rem; border-radius: .4rem; overflow-wrap: anywhere; }
+  #switch-results [role=option]:hover { background: var(--panel); }
+  #switch-results [aria-selected=true] { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+  #switch-results small { display: block; color: var(--muted); }
+  #switch-results strong { display: block; padding: .5rem .75rem .25rem; font-size: .82rem; color: var(--muted); }
+  #switch-status:not(:empty), #space-empty { padding-block: .6rem; }
+  @media (max-width: 36rem) {
+    #space-switcher { margin: 5dvh auto auto; padding: .9rem; }
+    #space-switcher input, #space-query { font-size: 1rem; }
+    .switch-hint { display: none; }
+  }
   .space-sort { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .65rem; padding-block: .55rem; }
   .spaces-section-title { margin: .75rem 0 0; font-size: 1rem; }
   #owned-spaces-list li .my-pad-detail:empty { display: none; }
