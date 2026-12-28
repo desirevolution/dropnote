@@ -8,6 +8,46 @@ import type { Config } from "./config.ts";
 import type { AppOptions } from "./app.ts";
 
 export function registerAccessRoutes(app: Express, store: PadStore, config: Config, options: AppOptions): void {
+  // Apply one intent to the current account state, so two open devices
+  // starring different spaces cannot overwrite each other's changes.
+  app.put("/api/my-preferences", (req, res) => {
+    const username = requestUsername(res)!;
+    const { action, spaceId, enabled } = req.body ?? {};
+    const allowed = store.accessibleIds(username);
+    const current = store.navigationFor(username, allowed);
+    const accessible = (id: unknown) => {
+      const pad = typeof id === "string" && store.getLivePadById(id);
+      return pad && padRole(pad, username) ? pad : null;
+    };
+    const favorites = new Set(current.favorites);
+    let start = current.start;
+    if (action === "import") {
+      const ids = req.body.favorites;
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) {
+        res.sendStatus(400);
+        return;
+      }
+      if (current.revision) { res.json(current); return; }
+      for (const id of ids) if (allowed.has(id)) favorites.add(id);
+      const legacy = accessible(spaceId);
+      if (legacy && !isDefaultPad(legacy.slug)) start = legacy.spaceId;
+    } else if (action === "favorite" || action === "start") {
+      const pad = accessible(spaceId);
+      if (!pad) { res.sendStatus(404); return; }
+      if (action === "start") start = isDefaultPad(pad.slug) ? null : pad.spaceId;
+      else if (enabled === true) favorites.add(pad.spaceId);
+      else if (enabled === false) favorites.delete(pad.spaceId);
+      else { res.sendStatus(400); return; }
+    } else {
+      res.sendStatus(400);
+      return;
+    }
+    const next = { favorites: [...favorites], start, revision: current.revision + 1 };
+    store.saveNavigation(username, next);
+    options.notifyAccount?.(username, "preferences-changed");
+    res.json(next);
+  });
+
   const requestLimits = new RateLimitCounter({ windowMs: 60_000, max: 10 });
   app.post("/api/pads/:slug/access-requests", (req, res) => {
     const username = requestUsername(res)!;

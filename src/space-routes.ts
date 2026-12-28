@@ -126,7 +126,8 @@ export function registerSpaceRoutes(app: Express, store: PadStore, config: Confi
     }));
     res.set("Cache-Control", "private, no-store").json({
       spaces,
-      ...(_req.query.references === "1" ? { defaultSpace: { ...summary(store.ensureDefaultPad(username)), slug: "default", path: "/default" } } : {}),
+      ...(_req.query.navigation === "1" && username !== null ? { navigation: store.navigationFor(username) } : {}),
+      ...(_req.query.references === "1" || _req.query.navigation === "1" ? { defaultSpace: { ...summary(store.ensureDefaultPad(username)), slug: "default", path: "/default" } } : {}),
       ...(username !== null ? {
         sharedSpaces: store.sharedPads(username).map(({ pad, grant }) => ({
           ...summary(pad), sharedBy: pad.owner, canEdit: grant.role === "edit", isNew: Boolean(grant.unreadId),

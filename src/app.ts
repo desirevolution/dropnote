@@ -25,7 +25,7 @@ export interface AppOptions {
   /** Notified when a Pad is deleted early — the relay drops its room. */
   onPadDeleted?: (slug: string) => Promise<void> | void;
   onGrantChanged?: (slug: string, username: string, role: GrantRole | null) => void;
-  notifyAccount?: (username: string) => void;
+  notifyAccount?: (username: string, event?: "preferences-changed") => void;
   onAttachmentChanged?: (slug: string) => void;
   guestUpdates?: (pad: PadRecord) => Buffer[];
   referenceUpdates?: (pad: PadRecord) => Buffer[] | null;
@@ -110,6 +110,14 @@ export function createApp(store: PadStore, config: Config, options: AppOptions):
   app.get(["/", "/default"], (_req, res) => {
     const username = requestUsername(res);
     if (username !== null && _req.method === "GET") store.rememberUser(username);
+    if (username && _req.path === "/" && _req.query.spaceId === undefined) {
+      const start = store.ensureDefaultPad(username).navigation?.start;
+      const selected = start && store.getLivePadById(start);
+      if (selected && padRole(selected, username)) {
+        res.redirect(302, `${config.padPath}/${selected.slug}?spaceId=${selected.spaceId}`);
+        return;
+      }
+    }
     const pad = store.ensureDefaultPad(username);
     if (!matchesSpaceId(pad.spaceId, _req.query.spaceId)) {
       res.status(404).type("html").send(renderNotFoundPage(undefined, res.locals.language));

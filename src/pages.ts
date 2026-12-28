@@ -71,6 +71,7 @@ export function renderPadPage(pad: PadRecord, options: PadPageOptions): string {
   const releaseTag = tag && tag.length <= 129 && RELEASE_TAG_PATTERN.test(tag) ? tag : null;
   const defaultSpace = `<div class="shared-space-entry">
       <a href="/default">${spaceLabel(DEFAULT_PAD_SLUG)}</a>
+      <button type="button" class="quiet favorite-star" id="default-favorite" hidden></button>
       <span id="shared-start-marker" class="start-marker" hidden>${icon("home")} ${t("Start page")}</span>
     </div>`;
   // The Note content lives in the Pad's Live-Sync document (ADR-0002) and is
@@ -161,7 +162,7 @@ ${EDITOR_HELP_CSS}
       <details class="pad-menu" id="pad-menu" data-action-menu>
         <summary aria-label="${t("Space actions")}" title="${t("Space actions")}">⋯</summary>
         <div class="menu-items">
-          ${username && !canManage && !fixed ? `<button type="button" id="remember-pad">${t("Bookmark space")}</button>` : ""}
+          <button type="button" id="favorite-space" disabled>${t("Add to favorites")}</button>
           <button type="button" id="copy-space-reference">${t("Copy page reference")}</button>
           <button type="button" id="copy-downloads-reference">${t("Copy downloads reference")}</button>
           <button type="button" id="set-start-pad">${t("Set as start page")}</button>
@@ -420,6 +421,15 @@ ${EDITOR_HELP_CSS}
       <h2 id="owned-spaces-title">${t("My spaces")}</h2>
       <button type="button" class="icon-button quiet" data-close-dialog aria-label="${t("Close")}">${icon("close")}</button>
     </header>
+    <section id="favorite-section" hidden>
+      <h3 class="spaces-section-title">${t("Favorites")}</h3>
+      <ul class="account-list navigation-list" id="favorite-list"></ul>
+    </section>
+    <details id="recent-section" hidden>
+      <summary>${t("Recently used")}</summary>
+      <ul class="account-list navigation-list" id="recent-list"></ul>
+    </details>
+    <p id="navigation-error" role="status" hidden></p>
     ${defaultSpace}
     ${username ? `<h3 class="spaces-section-title">${t("Owned spaces")}</h3>` : ""}
     <label class="space-sort">${t("Sort by")}
@@ -431,15 +441,6 @@ ${EDITOR_HELP_CSS}
       <h3 id="shared-spaces-title">${t("Shared with me")}</h3>
       <ul class="account-list" id="shared-spaces-list"></ul>
       <p class="files-empty" id="shared-spaces-empty">${t("No spaces shared with you yet.")}</p>
-    </section>` : ""}
-    ${username ? `<section class="shared-spaces" aria-labelledby="my-pads-title">
-      <h3 id="my-pads-title">${t("Bookmarks")}</h3>
-    <p>${t("Bookmarks saved in this browser.")}</p>
-    <ul id="my-pads-list"></ul>
-    <p class="files-empty" id="my-pads-empty" hidden>${t("No bookmarks yet.")}</p>
-    <div class="dialog-actions">
-      <button type="button" id="clear-my-pads" hidden>${t("Clear bookmarks")}</button>
-    </div>
     </section>` : ""}
   </dialog>
 

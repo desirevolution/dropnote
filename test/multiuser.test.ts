@@ -121,7 +121,8 @@ test("private spaces have owner-only management and revocable read and edit role
   assert.equal((await request(api, "Bob")).status, 404);
   const page = await (await request(`/p/${slug}`, collaborator)).text();
   assert.match(page, /"canEdit":false/);
-  assert.match(page, /id="remember-pad"/);
+  assert.match(page, /id="favorite-space"/);
+  assert.match(ownerBody, /id="favorite-space"/);
   assert.ok(page.includes(`Shared by ${owner}`));
   assert.deepEqual((await list(owner))[0].sharedWith, [collaborator]);
   const received = await (await request(api, collaborator)).json();
@@ -612,4 +613,56 @@ test("explicit foreign replay is proof/ACL gated and does not mark a Space seen"
   assert.equal((await json(`${api}/access`, owner, "PUT", { username: collaborator, role: null })).status, 200);
   assert.equal((await request(filesUrl, collaborator, { headers: { "x-pad-proof": proof } })).status, 404);
   assert.equal((await request(downloadUrl, collaborator, { headers: { "x-pad-proof": proof } })).status, 404);
+});
+
+test("favorites and home follow the account and stable IDs, including read-only shares", async t => {
+  const { request, json, dataDir } = await setup(t);
+  const list = async (user: string) => (await request("/api/my-spaces?navigation=1", user)).json();
+  const update = (user: string, change: object) => json("/api/my-preferences", user, "PUT", change);
+  const { spaceId } = await (await json("/api/pads", owner, "POST", { slug })).json();
+  await request("/default", collaborator);
+  const bob = await list(collaborator);
+  const favorite = { action: "favorite", spaceId, enabled: true };
+  assert.equal((await update(collaborator, favorite)).status, 404);
+  assert.equal((await update(owner, { ...favorite, spaceId: bob.defaultSpace.spaceId })).status, 404);
+  assert.equal((await json(api + "/access", owner, "PUT", { username: collaborator, role: "read" })).status, 200);
+  assert.equal((await update(collaborator, favorite)).status, 200);
+  await update(collaborator, { ...favorite, spaceId: bob.defaultSpace.spaceId });
+  await update(collaborator, { action: "start", spaceId });
+  const result = await list(collaborator);
+  assert.deepEqual(result.navigation.favorites, [spaceId, bob.defaultSpace.spaceId]);
+  assert.equal(result.navigation.start, spaceId);
+  assert.deepEqual(PadStore.open(dataDir, true).navigationFor(collaborator), result.navigation);
+  assert.deepEqual((await list(owner)).navigation.favorites, []);
+  assert.equal((await request("/", collaborator, { redirect: "manual" })).status, 302);
+  assert.equal((await request("/default", collaborator)).status, 200);
+  await json(api + "/access", owner, "PUT", { username: collaborator, role: null });
+  const revoked = await list(collaborator);
+  assert.deepEqual(revoked.navigation.favorites, [bob.defaultSpace.spaceId]);
+  assert.equal(revoked.navigation.start, null);
+  assert.equal((await request("/", collaborator, { redirect: "manual" })).status, 200);
+  await update(owner, favorite);
+  await update(owner, { action: "start", spaceId });
+  assert.equal((await request(api, owner, { method: "DELETE", headers: { origin } })).status, 204);
+  await json("/api/pads", owner, "POST", { slug });
+  const recreated = await list(owner);
+  assert.equal(recreated.navigation.start, null);
+  assert.deepEqual(recreated.navigation.favorites, []);
+});
+
+test("preference import ignores inaccessible IDs and never overwrites newer account choices", async t => {
+  const { request, json } = await setup(t);
+  const own = await (await json("/api/pads", owner, "POST", { slug })).json();
+  const other = await (await json("/api/pads", collaborator, "POST", { slug: "another" })).json();
+  const path = "/api/my-preferences";
+  const update = (data: object) => json(path, owner, "PUT", data);
+  const legacy = { action: "import", favorites: [own.spaceId, own.spaceId, other.spaceId], spaceId: other.spaceId };
+  const imported = await (await update(legacy)).json();
+  assert.deepEqual(imported, { favorites: [own.spaceId], start: null, revision: 1 });
+  const changed = await (await update({ action: "favorite", spaceId: own.spaceId, enabled: false })).json();
+  assert.deepEqual(changed.favorites, []);
+  assert.deepEqual(await (await update(legacy)).json(), changed);
+  assert.equal((await update({ action: "favorite", spaceId: own.spaceId, enabled: "yes" })).status, 400);
+  assert.equal((await request(path, undefined, { method: "PUT" })).status, 403);
+  assert.equal((await request(path, owner, { method: "PUT", headers: { origin: "https://other.example.test" } })).status, 403);
 });

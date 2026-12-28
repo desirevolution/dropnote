@@ -118,9 +118,9 @@ export class SyncRelay {
     });
   }
 
-  notifyAccount(username: string): void {
+  notifyAccount(username: string, type: "access-changed" | "preferences-changed" = "access-changed"): void {
     for (const client of this.#accountRooms.get(username) ?? []) {
-      sendControl(client, { type: "access-changed" });
+      sendControl(client, { type });
     }
   }
 

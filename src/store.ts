@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SlugTakenError } from "./slug.ts";
-import type { EncryptionParameters } from "./pad-access.ts";
+import { padRole, type EncryptionParameters } from "./pad-access.ts";
 import { isNotFound, messageOf } from "./errors.ts";
 import { SPACE_ID_PATTERN } from "./space-identity.ts";
 
@@ -53,7 +53,15 @@ export interface GuestLink {
   redemption?: { at: string; sessionHash: string };
 }
 
+export interface NavigationPreferences {
+  favorites: string[];
+  start: string | null;
+  revision: number;
+}
+
 export interface PadRecord {
+  /** Account settings live only on the personal Default record. */
+  navigation?: NavigationPreferences;
   /** Immutable identity, independent of the reusable public slug. */
   readonly spaceId: string;
   guestLink?: GuestLink;
@@ -196,6 +204,31 @@ export class PadStore {
 
   setGuestLink(pad: PadRecord, guestLink?: GuestLink): void {
     this.#commit(pad, { guestLink });
+  }
+
+  accessibleIds(username: string): Set<string> {
+    const home = this.ensureDefaultPad(username);
+    const accessible = new Set([home.spaceId]);
+    for (const pad of Object.values(this.#index.pads)) {
+      if (isDefaultPad(pad.slug) || !this.getLivePad(pad.slug)) continue;
+      if (padRole(pad, username)) accessible.add(pad.spaceId);
+    }
+    return accessible;
+  }
+
+  navigationFor(username: string, accessible?: Set<string>): NavigationPreferences {
+    const saved = this.ensureDefaultPad(username).navigation;
+    if (!saved) return { favorites: [], start: null, revision: 0 };
+    const allowed = accessible ?? this.accessibleIds(username);
+    return {
+      favorites: saved.favorites.filter(id => allowed.has(id)),
+      start: saved.start && allowed.has(saved.start) ? saved.start : null,
+      revision: saved.revision,
+    };
+  }
+
+  saveNavigation(username: string, navigation: NavigationPreferences): void {
+    this.#commit(this.ensureDefaultPad(username), { navigation });
   }
 
   ownedPads(username: string | null): PadRecord[] {

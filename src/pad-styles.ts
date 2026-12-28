@@ -92,7 +92,7 @@ export const PAD_CSS = `
   .drop-zone:hover:not(:disabled), .drop-zone.is-dragging { border-color: var(--accent); background: var(--accent-soft); }
   .drop-zone.is-dragging { outline: 2px solid var(--accent); outline-offset: -2px; }
   .files-empty { padding: .5rem 0; text-align: center; }
-  #attachments, #attachment-uploads, #my-pads-list, .account-list { list-style: none; margin: 0; padding: 0; }
+  #attachments, #attachment-uploads, .account-list { list-style: none; margin: 0; padding: 0; }
   #attachments { display: grid; gap: .65rem; }
   #attachments li {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
@@ -163,12 +163,16 @@ export const PAD_CSS = `
   .access-toast { position: fixed; z-index: 10; inset-inline-end: 1rem; inset-block-start: 1rem; display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; max-inline-size: calc(100vw - 2rem); padding: .65rem; background: var(--surface); border: 1px solid var(--accent); border-radius: .35rem; box-shadow: 0 .25rem 1rem #0003; }
   #reference-toast { inset-block-start: auto; inset-block-end: 1rem; }
   .request-count { min-inline-size: 1.4em; padding-inline: .25em; border-radius: 1em; background: var(--accent); color: var(--on-accent); text-align: center; }
-  #my-pads-list, .account-list { max-height: 45vh; overflow-y: auto; }
-  #my-pads-list li, .account-list li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--border); padding: .4rem .25rem; }
+  .account-list { max-height: 45vh; overflow-y: auto; }
+  .account-list li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--border); padding: .4rem .25rem; }
+  #recent-section > summary { cursor: pointer; padding-block: .6rem; font-weight: 600; }
+  .favorite-star { padding: .2rem; min-width: 2rem; font-size: 1.3rem; line-height: 1.2; }
+  .favorite-star[aria-pressed="true"] { color: var(--accent, currentColor); }
+  .space-row-info .favorite-star { margin-inline-end: .3rem; }
   .shared-spaces { margin-block-start: 1rem; border-top: 1px solid var(--border); }
   .shared-spaces h3 { font-size: 1rem; margin-block: .75rem .25rem; }
-  #owned-spaces-list, #shared-spaces-list, #my-pads-list { max-height: none; overflow: visible; }
-  #owned-spaces-list li, #shared-spaces-list li, #my-pads-list li {
+  #owned-spaces-list, #shared-spaces-list, .navigation-list { max-height: none; overflow: visible; }
+  #owned-spaces-list li, #shared-spaces-list li, .navigation-list li {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .6rem;
   }
   .space-row-info { min-width: 0; overflow-wrap: anywhere; }
@@ -180,7 +184,7 @@ export const PAD_CSS = `
   .spaces-section-title { margin: .75rem 0 0; font-size: 1rem; }
   #owned-spaces-list li .my-pad-detail:empty { display: none; }
   .account-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
-  #my-pads-list a { overflow-wrap: anywhere; }
+  .navigation-list a { overflow-wrap: anywhere; }
 
   .pad-menu { position: relative; }
   .pad-menu summary { display: grid; place-items: center; min-width: 2.5rem; min-height: 2.5rem; list-style: none; border: 1px solid var(--border); border-radius: .25rem; background: var(--surface); cursor: pointer; }
@@ -261,7 +265,7 @@ export const PAD_CSS = `
   #attachment-uploads li.transfer-failed { grid-template-columns: minmax(0, 1fr) auto auto; }
   .shared-space-entry { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem; padding: .65rem .25rem; border-bottom: 1px solid var(--border); }
   .my-pad-detail { display: block; color: var(--muted); font-size: .8rem; }
-  #my-pads-list .my-pad-info { min-width: 0; }
+  .navigation-list .my-pad-info { min-width: 0; }
 
   @media (max-width: 46rem) {
     .topbar-inner, main { width: calc(100% - 2rem); }

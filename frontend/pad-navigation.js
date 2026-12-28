@@ -1,6 +1,7 @@
 import { workspaceViewKey, workspacePositionKey } from "../src/workspace-view.ts";
 import { spaceLabel } from "../src/space-label.ts";
-import { addMyPad, listMyPads, removeMyPad, STORAGE_KEY } from "./my-pads.js";
+import { listMyPads, STORAGE_KEY as legacyKey } from "./my-pads.js";
+import { SPACE_ID_PATTERN } from "../src/space-identity.ts";
 import { language, t } from "./i18n.js";
 
 const startKey = "dropnote:start-pad";
@@ -39,38 +40,33 @@ export function saveLocal(key, value) {
   }
 }
 
-function localStore() {
-  try {
-    const storage = localStorage;
-    return {
-      getItem: (key) => storage.getItem(storageKey(key)),
-      setItem: (key, value) => storage.setItem(storageKey(key), value),
-    };
-  } catch {
-    return null;
-  }
+const favoritesKey = "dropnote:favorites";
+const recentKey = "dropnote:recent";
+let account = null;
+
+function read(key) {
+  try { return JSON.parse(localValue(key)); }
+  catch { return null; }
 }
 
-function startPad() {
-  try {
-    return JSON.parse(localValue(startKey));
-  } catch {
-    return null;
-  }
+function ids(key) {
+  const values = read(key);
+  return Array.isArray(values) ? values.filter(id => typeof id === "string" && SPACE_ID_PATTERN.test(id)) : [];
 }
 
-function localPadAddress(address) {
-  try {
-    const url = new URL(address, location.origin);
-    if (url.origin !== location.origin || !["http:", "https:"].includes(url.protocol)) return null;
-    return url.pathname;
-  } catch {
-    return null;
-  }
+function samePad(saved, pad) {
+  return saved?.spaceId ? saved.spaceId === pad.spaceId :
+    saved?.slug === pad.slug && saved.createdAt === pad.createdAt;
 }
 
-function samePad(left, right) {
-  return left?.slug === right.slug && left?.createdAt === right.createdAt;
+function favoriteIds() {
+  return storageUser ? account?.favorites ?? [] : ids(favoritesKey);
+}
+
+export function isStartPad(pad) {
+  if (storageUser) return account?.start ? account.start === pad.spaceId : pad.slug === "default";
+  const selected = read(startKey);
+  return selected?.slug ? samePad(selected, pad) : pad.slug === "default";
 }
 
 export function notice(message) {
@@ -80,8 +76,8 @@ export function notice(message) {
 
 /** Resolve only the home route. Shared addresses and the fixed pad bypass this choice. */
 export async function openPersonalStartPad() {
-  if (location.pathname !== "/") return false;
-  const selected = startPad();
+  if (storageUser || location.pathname !== "/") return false;
+  const selected = read(startKey);
   if (typeof selected?.slug !== "string" || selected.slug === "default") return false;
   try {
     const response = await fetch(`/api/pads/${encodeURIComponent(selected.slug)}`, { cache: "no-store" });
@@ -89,9 +85,9 @@ export async function openPersonalStartPad() {
     if (!response.ok) return false;
     const pad = await response.json();
     if (!samePad(selected, pad)) return forgetMissingStart();
-    const path = localPadAddress(pad.path);
-    if (path && path !== "/") {
-      location.replace(path);
+    const path = pad.path;
+    if (path?.startsWith("/") && !path.startsWith("//") && path !== "/") {
+      location.replace(path + "?spaceId=" + encodeURIComponent(pad.spaceId));
       return true;
     }
   } catch {
@@ -106,27 +102,10 @@ function forgetMissingStart() {
   return false;
 }
 
-function rememberPad(pad) {
-  const storage = localStore();
-  const path = localPadAddress(pad.path);
-  if (!storage || !path) return false;
-  const entry = {
-    slug: pad.slug, displayName: pad.displayName, url: new URL(path, location.origin).href, encrypted: pad.encrypted,
-    createdAt: pad.createdAt, expiresAt: pad.expiresAt ?? null,
-    sharedBy: pad.sharedBy, canEdit: pad.canEdit,
-  };
-  addMyPad(storage, entry);
-  return listMyPads(storage).some((saved) => samePad(saved, entry));
-}
-
-export function isStartPad(pad) {
-  const selected = startPad();
-  return selected ? samePad(selected, pad) : pad.slug === "default";
-}
-
 export function startBadge(pad) {
   const badge = document.createElement("span");
   badge.className = "start-marker";
+  badge.dataset.startId = pad.spaceId;
   badge.hidden = !isStartPad(pad);
   const icon = document.createElement("span");
   icon.setAttribute("aria-hidden", "true");
@@ -144,143 +123,182 @@ export function sharingLabel(pad) {
 export function forgetPad(pad) {
   saveLocal(workspaceViewKey(pad), null);
   saveLocal(workspacePositionKey(pad), null);
-  const storage = localStore();
-  if (storage) removeMyPad(storage, new URL(pad.path, location.origin).href, pad.createdAt);
-  if (samePad(startPad(), pad)) saveLocal(startKey, null);
+  for (const key of storageUser ? [recentKey] : [recentKey, favoritesKey]) {
+    const values = ids(key);
+    if (values.includes(pad.spaceId)) saveLocal(key, JSON.stringify(values.filter(id => id !== pad.spaceId)));
+  }
+  if (!storageUser && samePad(read(startKey), pad)) saveLocal(startKey, null);
+}
+
+async function updateAccount(change) {
+  const response = await fetch("/api/my-preferences", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change), signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Preference update failed");
+  const next = await response.json();
+  if (!account || next.revision >= account.revision) account = next;
 }
 
 export function initPadNavigation(metadata) {
-  const list = $("my-pads-list");
-  const clear = $("clear-my-pads");
-  const remember = $("remember-pad");
   const setStart = $("set-start-pad");
   const home = $("home-link");
-  const sharedMarker = $("shared-start-marker");
-  let checking = false;
-  let bookmarkRevision = 0;
+  const menuStar = $("favorite-space");
+  const dialog = $("owned-spaces-dialog");
+  const spaces = new Map([[metadata.spaceId, metadata]]);
+  let busy = false;
+  let snapshot;
+  let migrating = false;
 
-  function bookmarks(storage) {
-    return storage ? listMyPads(storage).filter((pad) => pad.slug !== "default" && !pad.createdHere &&
-      typeof pad.sharedBy === "string" && localPadAddress(pad.url)) : [];
+  function reportFailure() {
+    const message = t("Could not save your preferences.");
+    if (!dialog.open) return notice(message);
+    $("navigation-error").textContent = message;
+    $("navigation-error").hidden = false;
   }
 
-  function render() {
-    const storage = localStore();
-    if (list) {
-      const pads = bookmarks(storage);
-      pads.sort((a, b) => Number(isStartPad(b)) - Number(isStartPad(a)));
-      list.replaceChildren(...pads.map((pad) => {
-        const row = document.createElement("li");
-        const info = document.createElement("div");
-        info.className = "my-pad-info space-row-info";
-        const link = document.createElement("a");
-        link.href = localPadAddress(pad.url);
-        link.textContent = spaceLabel(pad.slug, pad.displayName);
+  function paint(button, pad, selected) {
+    const label = t(selected ? "Remove from favorites" : "Add to favorites");
+    const star = selected ? "★" : "☆";
+    button.disabled = busy || Boolean(storageUser && !account);
+    button.setAttribute("aria-pressed", String(selected));
+    button.title = label;
+    const text = button === menuStar ? star + " " + label : star;
+    if (button.textContent !== text) button.textContent = text;
+    if (button !== menuStar) button.setAttribute("aria-label", t("Favorite {name}", {
+      name: spaceLabel(pad.slug, pad.displayName),
+    }));
+  }
+
+  function star(pad, button = document.createElement("button")) {
+    button.type = "button";
+    button.className = "quiet favorite-star";
+    button.dataset.favoriteId = pad.spaceId;
+    paint(button, pad, favoriteIds().includes(pad.spaceId));
+    return button;
+  }
+
+  function section(id, pads) {
+    $(id + "-section").hidden = !pads.length;
+    $(id + "-list").replaceChildren(...pads.map(pad => {
+      const row = document.createElement("li");
+      const info = document.createElement("div");
+      info.className = "space-row-info";
+      const link = document.createElement("a");
+      link.href = pad.path + "?spaceId=" + encodeURIComponent(pad.spaceId);
+      link.textContent = spaceLabel(pad.slug, pad.displayName);
+      info.append(star(pad), link, startBadge(pad));
+      if (pad.sharedBy) {
         const detail = document.createElement("span");
         detail.className = "my-pad-detail";
-        detail.textContent = [
-          sharingLabel(pad),
-          pad.encrypted ? t("Encrypted") : "",
-        ].filter(Boolean).join(" · ");
-        info.append(link, startBadge(pad), detail);
-        row.append(info);
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.textContent = t("Remove bookmark");
-        remove.setAttribute("aria-label", t("Remove bookmark for {name}", { name: spaceLabel(pad.slug, pad.displayName) }));
-        remove.addEventListener("click", () => {
-          bookmarkRevision += 1;
-          removeMyPad(storage, pad.url, pad.createdAt);
-          render();
-        });
-        const menu = document.createElement("details");
-        menu.className = "pad-menu space-row-menu";
-        menu.dataset.actionMenu = "";
-        const trigger = document.createElement("summary");
-        trigger.textContent = "⋯";
-        trigger.setAttribute("aria-label", t("Actions for {name}", { name: link.textContent }));
-        const actions = document.createElement("div");
-        actions.className = "menu-items";
-        actions.append(remove);
-        menu.append(trigger, actions);
-        row.append(menu);
-        return row;
-      }));
-      $("my-pads-empty").hidden = pads.length > 0;
-      clear.hidden = pads.length === 0;
-      if (remember) {
-        remember.disabled = pads.some((pad) => samePad(pad, metadata));
-        remember.textContent = t(remember.disabled ? "Bookmarked" : "Bookmark space");
+        detail.textContent = sharingLabel(pad);
+        info.append(detail);
       }
-    }
-    const currentIsStart = isStartPad(metadata);
-    $("start-pad-marker").hidden = !currentIsStart;
-    sharedMarker.hidden = Boolean(startPad());
-    if (currentIsStart) home.setAttribute("aria-current", "page");
-    else home.removeAttribute("aria-current");
-    setStart.disabled = metadata.slug === "default" && currentIsStart;
-    setStart.textContent = t(currentIsStart && metadata.slug !== "default" ? "Reset start page" : "Set as start page");
+      row.append(info);
+      return row;
+    }));
   }
 
-  home.addEventListener("click", (event) => {
+  function refresh() {
+    const favorites = new Set(favoriteIds());
+    const pinned = [...favorites].map(id => spaces.get(id)).filter(Boolean);
+    const recent = ids(recentKey).filter(id => !favorites.has(id)).map(id => spaces.get(id)).filter(Boolean);
+    const summary = ({ spaceId, path, displayName, sharedBy, canEdit }) => [spaceId, path, displayName, sharedBy, canEdit];
+    const next = JSON.stringify([pinned.map(summary), recent.map(summary), storageUser ? account?.start : read(startKey)]);
+    if (next !== snapshot) {
+      snapshot = next;
+      section("favorite", pinned);
+      section("recent", recent);
+    }
+    for (const button of dialog.querySelectorAll("[data-favorite-id]")) {
+      const pad = spaces.get(button.dataset.favoriteId);
+      if (pad) paint(button, pad, favorites.has(pad.spaceId));
+      else button.disabled = true;
+    }
+    for (const marker of dialog.querySelectorAll("[data-start-id]")) {
+      const pad = spaces.get(marker.dataset.startId);
+      marker.hidden = !pad || !isStartPad(pad);
+    }
+    paint(menuStar, metadata, favorites.has(metadata.spaceId));
+    const current = isStartPad(metadata);
+    $("start-pad-marker").hidden = !current;
+    $("shared-start-marker").hidden = storageUser ? Boolean(account?.start) : Boolean(read(startKey));
+    if (current) home.setAttribute("aria-current", "page");
+    else home.removeAttribute("aria-current");
+    setStart.disabled = busy || Boolean(storageUser && !account) || (metadata.slug === "default" && current);
+    setStart.textContent = t(current && metadata.slug !== "default" ? "Reset start page" : "Set as start page");
+  }
+
+  async function change(pad, action) {
+    if (!pad || busy) return;
+    busy = true;
+    refresh();
+    $("navigation-error").hidden = true;
+    const favorites = new Set(favoriteIds());
+    const enabled = !favorites.has(pad.spaceId);
+    const reset = action === "start" && (pad.slug === "default" || isStartPad(pad));
+    try {
+      if (storageUser) {
+        const spaceId = reset ? defaultId : pad.spaceId;
+        await updateAccount({ action, spaceId, enabled });
+      } else if (action === "favorite") {
+        if (enabled) favorites.add(pad.spaceId);
+        else favorites.delete(pad.spaceId);
+        if (!saveLocal(favoritesKey, JSON.stringify([...favorites]))) return reportFailure();
+      } else {
+        const { slug, createdAt, spaceId } = pad;
+        if (!saveLocal(startKey, reset ? null : JSON.stringify({ slug, createdAt, spaceId }))) return reportFailure();
+      }
+      if (action === "start") notice(t("{name} is now your start page.", {
+        name: reset ? spaceLabel("default") : spaceLabel(pad.slug, pad.displayName),
+      }));
+    } catch { reportFailure(); }
+    finally { busy = false; refresh(); }
+  }
+
+  let defaultId;
+  function catalog(list, defaultSpace, saved) {
+    defaultId = defaultSpace.spaceId;
+    spaces.clear();
+    for (const pad of [defaultSpace, ...list]) spaces.set(pad.spaceId, pad);
+    if (saved && (!account || saved.revision >= account.revision)) account = saved;
+    if (saved && !saved.revision && !migrating && (localValue(legacyKey) || localValue(startKey))) {
+      const old = listMyPads({ getItem: localValue }).filter(pad => pad.sharedBy && !pad.createdHere);
+      const favorites = list.filter(pad => pad.sharedBy && old.some(item => samePad(item, pad))).map(pad => pad.spaceId);
+      const selected = read(startKey);
+      const spaceId = list.find(pad => samePad(selected, pad))?.spaceId;
+      if (favorites.length || spaceId) {
+        migrating = true;
+        updateAccount({ action: "import", favorites, spaceId }).then(() => {
+          saveLocal(legacyKey, null);
+          saveLocal(startKey, null);
+          refresh();
+        }).catch(reportFailure).finally(() => { migrating = false; });
+      }
+    }
+    const button = $("default-favorite");
+    star(defaultSpace, button);
+    button.hidden = false;
+    refresh();
+  }
+
+  home.addEventListener("click", event => {
     if (home.getAttribute("aria-current") === "page" &&
         !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) event.preventDefault();
   });
-
-  remember?.addEventListener("click", () => {
-    notice(t(rememberPad(metadata) ? "Bookmark added." : "This browser could not save the bookmark."));
-    render();
+  menuStar.addEventListener("click", () => change(metadata, "favorite"));
+  setStart.addEventListener("click", () => change(metadata, "start"));
+  dialog.addEventListener("click", event => {
+    const button = event.target.closest("[data-favorite-id]");
+    if (button) void change(spaces.get(button.dataset.favoriteId), "favorite");
   });
-  setStart.addEventListener("click", () => {
-    const value = metadata.slug === "default" || isStartPad(metadata) ? null : JSON.stringify({
-      slug: metadata.slug, createdAt: metadata.createdAt, url: new URL(metadata.path, location.origin).href,
-    });
-    if (saveLocal(startKey, value)) {
-      const name = value ? spaceLabel(metadata.slug, metadata.displayName) : spaceLabel("default");
-      notice(t("{name} is now your start page in this browser.", { name }));
-    } else {
-      notice(t("This browser could not save the start page."));
-    }
-    render();
+  window.addEventListener("storage", event => {
+    if (!event.key || [recentKey, startKey, favoritesKey].some(key => event.key === storageKey(key))) refresh();
   });
-  clear?.addEventListener("click", () => {
-    bookmarkRevision += 1;
-    saveLocal(STORAGE_KEY, null);
-    render();
-  });
-  document.querySelector('[data-open-dialog="owned-spaces-dialog"]')?.addEventListener("click", async () => {
-    const storage = localStore();
-    if (!list || !storage || checking) return;
-    checking = true;
-    const revision = bookmarkRevision;
-    try {
-      for (const saved of listMyPads(storage)) {
-        if (revision !== bookmarkRevision || !$("owned-spaces-dialog").open) break;
-        if (saved.slug === "default" || !localPadAddress(saved.url)) continue;
-        const response = await fetch(`/api/pads/${encodeURIComponent(saved.slug)}`, {
-          cache: "no-store", signal: AbortSignal.timeout(5_000),
-        });
-        if (revision !== bookmarkRevision || response.status === 429) break;
-        const pad = response.ok ? await response.json() : null;
-        if (revision !== bookmarkRevision) break;
-        if (pad?.sharedBy && samePad(saved, pad)) {
-          rememberPad(pad);
-        } else if (response.status === 404 || pad) {
-          removeMyPad(storage, saved.url, saved.createdAt);
-        }
-        render();
-      }
-    } catch {
-      // Keep bookmarks if the server cannot confirm their metadata.
-    } finally {
-      checking = false;
-    }
-  });
-  window.addEventListener("storage", () => {
-    bookmarkRevision += 1;
-    render();
-  });
-  render();
-
-  return { refresh: render };
+  refresh();
+  return { refresh, star, catalog, visit() {
+    const recent = new Set([metadata.spaceId, ...ids(recentKey)]);
+    saveLocal(recentKey, JSON.stringify([...recent].slice(0, 5)));
+    refresh();
+  } };
 }

@@ -26,7 +26,7 @@ export async function startServer(config: Config): Promise<RunningServer> {
   const app = createApp(store, config, {
     pins,
     onPadDeleted,
-    notifyAccount: (username) => relay.notifyAccount(username),
+    notifyAccount: (username, event) => relay.notifyAccount(username, event),
     onAttachmentChanged: (slug) => relay.attachmentChanged(slug),
     guestUpdates: (pad) => relay.guestUpdates(pad),
     referenceUpdates: (pad) => relay.referenceUpdates(pad),

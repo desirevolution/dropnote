@@ -16,7 +16,7 @@ function requestLabel(count) {
   return t(count === 1 ? "{count} access request" : "{count} access requests", { count });
 }
 
-export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged = () => {}, onSpaces = () => {}) {
+export function initSpaceAccess(api, navigation, deleteSpace, unreadGrantId, onAccessChanged = () => {}, onSpaces = () => {}) {
   const openAccess = document.querySelector('[data-open-dialog="space-access-dialog"]');
   const owned = $("owned-spaces-list");
   const ownedStatus = $("owned-spaces-status");
@@ -80,8 +80,9 @@ export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged
 
   async function loadOwnedSpaces() {
     const request = ++requestNumber;
-    const { spaces, sharedSpaces = [] } = await getJson("/api/my-spaces", { signal: AbortSignal.timeout(10_000) });
+    const { spaces, sharedSpaces = [], defaultSpace, navigation: saved } = await getJson("/api/my-spaces?navigation=1", { signal: AbortSignal.timeout(10_000) });
     if (request > appliedRequest) {
+      navigation.catalog([...spaces, ...sharedSpaces], defaultSpace, saved);
       latestOwned = spaces;
       onSpaces([...spaces, ...sharedSpaces]);
       for (const space of spaces) {
@@ -136,7 +137,7 @@ export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged
     const snapshot = JSON.stringify(spaces.map((space) => ({ ...space, start: isStartPad(space) })));
     if (renderedShared === snapshot) return;
     renderedShared = snapshot;
-    sharedList.closest("section").hidden = false;
+    sharedList.closest("section").hidden = !spaces.length;
     $("shared-spaces-empty").hidden = spaces.length > 0;
     const focused = document.activeElement?.closest("#shared-spaces-list a")?.href;
     sharedList.replaceChildren(...spaces.map((space) => {
@@ -149,7 +150,7 @@ export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged
       showChangeDetails(detail, space, [sharingLabel(space)]);
       const info = document.createElement("div");
       info.className = "space-row-info";
-      info.append(link, startBadge(space));
+      info.append(navigation.star(space), link, startBadge(space));
       if (space.isNew) {
         const marker = document.createElement("span");
         marker.className = "request-count";
@@ -201,7 +202,11 @@ export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged
       void refreshBadge();
       if ($("space-access-dialog")?.open) refreshAccessDialog();
     };
-    connection.onmessage = () => {
+    connection.onmessage = event => {
+      if (JSON.parse(event.data).type === "preferences-changed") {
+        void refreshBadge();
+        return;
+      }
       onAccessChanged();
       void refreshBadge();
       if ($("space-access-dialog")?.open) refreshAccessDialog();
@@ -276,7 +281,7 @@ export function initSpaceAccess(api, deleteSpace, unreadGrantId, onAccessChanged
         showChangeDetails(detail, space, ownedLabels(space));
         const info = document.createElement("div");
         info.className = "space-row-info";
-        info.append(link, startBadge(space), detail);
+        info.append(navigation.star(space), link, startBadge(space), detail);
         const menu = document.createElement("details");
         menu.className = "pad-menu space-row-menu";
         menu.dataset.actionMenu = "";

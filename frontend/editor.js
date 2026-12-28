@@ -139,8 +139,8 @@ setStorageUser(metadata.username);
 const padActions = initPadActions();
 const guestLinks = initGuestLinks(api, encryption, () => proof, () => guestKey,
   () => ui.active ? doc : null, metadata.spaceId);
-initSpaceAccess(api, deleteSpace, metadata.unreadGrantId, () => { attachments?.clearReferenceCache(); referenceActions.clear(); }, list => referenceActions.spaces(list));
 const navigation = initPadNavigation(metadata);
+initSpaceAccess(api, navigation, deleteSpace, metadata.unreadGrantId, () => { attachments?.clearReferenceCache(); referenceActions.clear(); }, list => referenceActions.spaces(list));
 const referenceActions = initReferenceActions({ metadata, editor: () => note, attachments: () => attachments,
   picker: () => referencePicker, canRead: () => !workspace.hidden && tabs.selected === "note" && ui.active,
   canEdit: () => ui.writable, notice: referenceNotice, navigate: navigateReference, onRestoreFocus: focusDesktopNote });
@@ -450,7 +450,7 @@ function onMissing() {
   closeWorkspace();
   saveLocal(positionKey, null);
   // Let the home route remove an unavailable personal start pad and show its fallback notice.
-  if (localValue("dropnote:start-pad")) {
+  if (!metadata.username && localValue("dropnote:start-pad")) {
     try {
       const chosen = JSON.parse(localValue("dropnote:start-pad"));
       if (chosen.slug === metadata.slug && chosen.createdAt === metadata.createdAt) {
@@ -775,6 +775,7 @@ async function responseError(response) {
 
 async function start() {
   if (await openPersonalStartPad()) return;
+  navigation.visit();
   initReferenceHistory({ beforeNavigate: mayNavigate, key: storageKey("dropnote:reference-history") });
   navigation.refresh();
   showExpiry(metadata.expiresAt);
