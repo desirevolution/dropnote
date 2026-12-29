@@ -21,13 +21,15 @@ def run(browser, multi):
                    GUEST_LINKS="false", INSTANCE_PIN="", RATE_LIMIT_MAX="1000", MAX_TTL="never", PAD_PATH="/p")
         log = Path(tmp) / "server.log"
         with log.open("w") as out:
-            server = subprocess.Popen(["node", "src/main.ts"], cwd=ROOT, env=env, stdout=out, stderr=out)
+            entry = "test/e2e/navigation-proxy.mjs" if multi else "src/main.ts"
+            server = subprocess.Popen(["node", entry], cwd=ROOT, env=env, stdout=out, stderr=out)
         contexts = []
         errors = []
 
         def page(user):
-            headers = {"X-Forwarded-User": user} if multi else {}
-            context = browser.new_context(locale="en-US", extra_http_headers=headers)
+            context = browser.new_context(locale="en-US")
+            if multi:
+                context.add_cookies([{"name": "test_user", "value": user, "url": base, "httpOnly": True}])
             contexts.append(context)
             tab = context.new_page()
             tab.set_default_timeout(6000)
