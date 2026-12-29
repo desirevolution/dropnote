@@ -114,11 +114,11 @@ ${EDITOR_HELP_CSS}
 </head>
 <body>
 <header class="topbar">
-  <div class="topbar-inner">
+  <nav class="topbar-inner" aria-label="${t("Spaces")}">
     <div class="brand-group">
       <a class="brand" href="${PROJECT_URL}" title="${t("Dropnote on GitHub")}" aria-label="${t("Dropnote on GitHub")}"><span class="brand-mark">${icon("pad")}</span>Dropnote</a>
     </div>
-    <nav class="actions" aria-label="${t("Spaces")}">
+    <div class="actions">
       <span class="space-history-actions">
       <button type="button" class="quiet icon-button" id="space-back" aria-label="${t("Previous space")}" title="${t("Previous space")}" disabled>${icon("back")}</button>
       <button type="button" class="quiet icon-button" id="space-forward" aria-label="${t("Next space")}" title="${t("Next space")}" disabled>${icon("forward")}</button>
@@ -134,8 +134,8 @@ ${EDITOR_HELP_CSS}
       </details>
       ${username ? `<span class="account-name" title="${username}">${username}</span>` : ""}
       <button type="button" class="primary" data-open-dialog="new-pad-dialog" aria-haspopup="dialog">${icon("plus")} ${t("New space")}</button>
-    </nav>
-  </div>
+    </div>
+  </nav>
 </header>
 <main>
   <header class="pad-head${fixed ? " compact" : ""}">

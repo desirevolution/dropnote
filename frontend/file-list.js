@@ -90,7 +90,10 @@ export function createFileRows({ slug, spaceId, encrypted, download, removeAttac
     select.setAttribute("aria-label", t("Select {name}", { name: entry.name }));
     const group = document.createElement("div");
     group.className = "file-heading";
-    group.append(select, info);
+    const check = document.createElement("label");
+    check.className = "file-check";
+    check.append(select);
+    group.append(check, info);
     row.append(group, actions);
     if (editable) {
       const remove = button("Remove", async () => {

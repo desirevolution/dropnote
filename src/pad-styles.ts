@@ -23,7 +23,7 @@ export const PAD_CSS = `
   .topbar-inner, main { width: calc(100% - 4rem); margin-inline: auto; }
   .topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 3.5rem; }
   .brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--fg); font-weight: 700; text-decoration: none; white-space: nowrap; }
-  .brand-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .6rem; min-width: 0; }
+  .brand-group { flex: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .6rem; min-width: 0; }
   .release-version { font-size: .75rem; color: var(--muted); overflow-wrap: anywhere; }
   .home-link { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .65rem; color: var(--fg); text-decoration: none; font-size: .875rem; font-weight: 600; border-radius: .25rem; min-height: 2.5rem; }
   .home-link:hover, .home-link[aria-current="page"] { background: var(--panel); }
@@ -308,13 +308,6 @@ export const PAD_CSS = `
     .topbar-inner, main { width: calc(100% - 2rem); }
     main { padding-top: 1.25rem; }
   }
-  @media (max-width: 34rem) {
-    .workspace-actions, #note-tools { width: 100%; }
-    #note-tools { position: relative; column-gap: .25rem; }
-    #note-view .menu-items, #readable-export .menu-items { max-width: calc(100vw - 2rem); }
-    #files-tools { width: 100%; }
-    #attachments li { grid-template-columns: minmax(0, 1fr); }
-  }
   body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
   main, .workspace { display: flex; flex: 1 0 auto; flex-direction: column; }
   .note-card, #note { display: flex; flex: 1 1 auto; flex-direction: column; }
@@ -324,14 +317,69 @@ export const PAD_CSS = `
   @media (pointer: coarse) {
     .drop-zone-hint, #paste-image { display: none; }
   }
-  @media (max-width: 26rem) {
-    .topbar-inner { flex-wrap: wrap; padding-block: .6rem; }
-    .topbar-inner .actions { margin-inline-start: auto; }
-    .topbar .actions { gap: .15rem; }
-    .account-name { max-inline-size: 5rem; }
-    .topbar .actions button { padding-inline: .45rem; }
-    .topbar .home-link { font-size: 0; gap: 0; padding-inline: .6rem; }
-    .topbar .account-name { max-inline-size: 9rem; }
+  .file-check:has(input[hidden]) { display: none; }
+  @media (max-width: 50rem) {
+    .topbar-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      grid-template-areas: "brand history home" "spaces appearance create"; gap: .2rem .35rem; padding-block: .35rem; }
+    .topbar-inner > .actions { display: contents; }
+    .brand-group { grid-area: brand; }
+    .space-history-actions { grid-area: history; justify-self: center; padding: 0; border: 0; }
+    .topbar .home-link { grid-area: home; justify-self: end; }
+    .topbar [data-open-dialog="owned-spaces-dialog"] { grid-area: spaces; justify-self: start; }
+    #appearance-menu { grid-area: appearance; justify-self: center; }
+    .topbar .primary { grid-area: create; justify-self: end; }
+    .topbar .account-name { grid-column: 1 / -1; max-inline-size: 100%; text-align: end; }
+    .topbar .actions button { padding-inline: .35rem; }
+    .topbar .actions > button { text-align: center; line-height: 1.2; min-width: 0; }
+    .pad-head, .pad-head.compact { gap: .4rem; margin-bottom: .65rem; }
+    main { padding-block: .6rem max(.5rem, env(safe-area-inset-bottom)); }
+    #copy-status:empty { display: none; }
+    .workspace-toolbar { margin-bottom: .4rem; }
+    .pad-share-controls { max-width: 100%; }
+    .pad-share-controls .actions { position: relative; gap: .35rem; }
+    .pad-share-controls .pad-menu { position: static; }
+    .pad-share-controls .menu-items { max-height: 55dvh; overflow-y: auto; }
+    .file-actions { justify-content: flex-start; }
+  }
+  @media (max-width: 34rem) {
+    .workspace-actions, #note-tools { width: 100%; }
+    #note-tools { position: relative; column-gap: .25rem; }
+    #note-view .menu-items, #readable-export .menu-items { max-width: calc(100vw - 2rem); }
+    #files-tools { width: 100%; }
+    #attachments li { grid-template-columns: minmax(0, 1fr); padding: .65rem; }
+    .topbar-inner, main { width: calc(100% - 1.25rem); }
+    .space-history-actions { grid-column: 1 / -1; }
+    .topbar .primary svg { display: none; }
+    .brand { gap: .25rem; }
+    .pad-share-controls { width: 100%; }
+    .pad-share-controls .actions > button { flex: 1 1 auto; padding-inline: .35rem; }
+    .pad-share-controls .actions > details:not(#pad-menu) { flex: 1; }
+    .pad-share-controls .actions > details:not(#pad-menu) summary { font-size: .875rem; }
+    .workspace-tabs { width: 100%; gap: .35rem; }
+    .workspace-tabs [role="tab"] { flex: 1; }
+    .workspace-toolbar { gap: .3rem; }
+    .editor-direct-actions > #note-view { position: static; }
+    .editor-direct-actions > #note-view .menu-items { max-height: 55dvh; overflow-y: auto; }
+    .editor-direct-actions { flex: 1; justify-content: space-around; }
+    #files-tools button { flex: 1; }
+    .file-actions > :is(button,a) { flex: 1 1 auto; padding-inline: .4rem; }
+    .files-body { padding: .5rem; }
+    #file-selection { gap: .4rem; }
+    #file-selection button { flex: 1 1 auto; }
+    #selected-count { margin-inline-start: auto; }
+    dialog { padding: .8rem; overflow-wrap: anywhere; }
+    dialog input, dialog select, dialog button { max-width: 100%; }
+    dialog form, dialog label { min-width: 0; }
+    .dialog-head .icon-button { flex: none; }
+    .dialog-actions > button { flex: 1 1 auto; }
+  }
+  @media (pointer: coarse) {
+    button, .file-action, .pad-menu summary, .checkbox-field, .home-link, .space-title button { min-height: 2.75rem; }
+    #note-tools .editor-direct-actions > button, #note-tools .editor-direct-actions > details > summary,
+    #editor-more > summary { min-height: 2.75rem; }
+    .file-check { display: grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; margin-inline: -.5rem; }
+    #quick-expiry { min-height: 2rem; }
+    dialog input:not([type="checkbox"]), dialog select { font-size: 1rem; }
   }
   ${SMART_NOTE_CSS}
 `;

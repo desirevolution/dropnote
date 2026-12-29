@@ -92,6 +92,63 @@ def geometry(page):
     assert len(set(palette)) == 1, palette
 
 
+def mobile(browser, base):
+    context = browser.new_context(locale="de-DE", is_mobile=True, has_touch=True,
+                                  viewport={"width": 320, "height": 640})
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    item = create(page, base, "mobile-test", "Mobile Geräte")
+    page.goto(base + item["path"])
+    expect(page.locator("#note .cm-content")).to_have_attribute("contenteditable", "true")
+
+    def fits(selector):
+        box = page.locator(selector)
+        expect(box).to_be_visible()
+        assert box.evaluate("""el => {
+            const rect = el.getBoundingClientRect();
+            return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1;
+        }"""), (selector, page.viewport_size)
+
+    for width in (320, 375, 430, 560, 768, 820):
+        page.set_viewport_size({"width": width, "height": 640})
+        page.wait_for_function("() => document.querySelector('#note-tools').scrollWidth <= document.querySelector('#note-tools').clientWidth + 1")
+        fits("body")
+        fits("#note-tools")
+        assert page.evaluate("""() => {
+          const controls = [...document.querySelectorAll('.brand, .topbar button, .topbar summary, #home-link')]
+            .map(el => el.getBoundingClientRect()).filter(r => r.width);
+          return controls.every((a, i) => controls.slice(i+1).every(b =>
+            a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom));
+        }"""), width
+    page.set_viewport_size({"width": 430, "height": 640})
+    page.locator("#read-mode").check()
+    view_options(page)
+    fits("#note-view > .menu-items")
+    page.locator("#note-view > summary").tap()
+    page.locator("#read-mode").uncheck()
+    page.set_viewport_size({"width": 320, "height": 568})
+    for name in ("new-pad-dialog", "owned-spaces-dialog"):
+        page.locator(f'[data-open-dialog="{name}"]').first.tap()
+        fits("#" + name)
+        page.locator(f"#{name} [data-close-dialog]").first.tap()
+    page.locator("#pad-menu > summary").tap()
+    fits("#pad-menu > .menu-items")
+    page.locator("#pad-menu > summary").tap()
+    page.locator("#files-tab").tap()
+    page.locator("#attachment-input").set_input_files([
+        {"name": "a" * 100 + str(i) + ".txt", "mimeType": "text/plain", "buffer": b"mobile"} for i in range(2)])
+    expect(page.locator("#attachments li")).to_have_count(2)
+    page.locator(".file-check").first.tap()
+    expect(page.locator(".file-select:checked")).to_have_count(1)
+    page.locator("#select-files").tap()
+    fits("#zip-files")
+    fits("#file-selection")
+    fits("#attachments")
+    fits("body")
+    context.close()
+    print("PASS: German mobile navigation, dialogs and file selection", flush=True)
+
+
 def run(browser, base):
     context = browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900}, color_scheme="light", accept_downloads=True)
     errors = []
@@ -420,6 +477,7 @@ if __name__ == "__main__":
                     options = {"executable_path": os.environ["CHROMIUM_PATH"]} if os.environ.get("CHROMIUM_PATH") else {}
                     browser = p.chromium.launch(**options)
                     try:
+                        mobile(browser, base)
                         run(browser, base)
                     finally:
                         browser.close()
